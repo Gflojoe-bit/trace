@@ -70,6 +70,104 @@ class VisionAnalyzer:
         }
         return media_types.get(ext, 'image/png')
 
+    def _parse_json_response(self, response_text: str) -> Optional[Dict[str, Any]]:
+        """Extract and parse JSON from a Vision API response (handles markdown fences)"""
+        text = response_text
+        if "```json" in text:
+            json_start = text.find("```json") + 7
+            json_end = text.find("```", json_start)
+            text = text[json_start:json_end].strip()
+        elif "```" in text:
+            json_start = text.find("```") + 3
+            json_end = text.find("```", json_start)
+            text = text[json_start:json_end].strip()
+
+        return json.loads(text)
+
+    def _call_vision(self, image_path: str, prompt: str, max_tokens: int = 1024) -> Optional[str]:
+        """Send an image + prompt to the Vision API, return raw response text"""
+        if not self.client:
+            return None
+
+        image_data = self._encode_image(image_path)
+        if not image_data:
+            return None
+
+        message = self.client.messages.create(
+            model="claude-3-5-sonnet-20241022",
+            max_tokens=max_tokens,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "image",
+                            "source": {
+                                "type": "base64",
+                                "media_type": self._get_image_media_type(image_path),
+                                "data": image_data,
+                            },
+                        },
+                        {
+                            "type": "text",
+                            "text": prompt
+                        }
+                    ],
+                }
+            ],
+        )
+
+        return message.content[0].text
+
+    def catalog_page(self, image_path: str) -> Optional[Dict[str, Any]]:
+        """
+        Extract title block metadata from a cropped title block image (RED zone).
+        This is the cheap/fast catalog pass — small image, focused prompt.
+
+        Args:
+            image_path: Path to the cropped title block image
+
+        Returns:
+            Dictionary with catalog fields or None on error
+        """
+        if not self.client:
+            return None
+
+        prompt = """Read this title block from a crane electrical schematic. Extract ONLY these fields:
+
+1. SHEET NUMBER: The sheet number (e.g., "101", "102", "203"). Look for "sheet" followed by a number, or a standalone number in the sheet field.
+2. SECTION: The system group code in =XX format (e.g., "=10", "=61"). Usually in the top-right area of the title block.
+3. LOCATION: The location code in +XX format (e.g., "+E3", "+E4"). Usually near the section code.
+4. TITLE: The drawing title (e.g., "HV-supply", "Crane drives", "PLC inputs").
+5. DRAWING NUMBER: The full drawing number (e.g., "7869050700-10").
+
+Return ONLY a JSON object:
+{
+  "sheet_number": "101",
+  "section": "=10",
+  "location": "+E3",
+  "title": "HV-supply",
+  "drawing_number": "7869050700-10"
+}
+
+If a field is not visible, return empty string "". Be precise with the numbers."""
+
+        try:
+            response_text = self._call_vision(image_path, prompt, max_tokens=256)
+            if not response_text:
+                return None
+
+            data = self._parse_json_response(response_text)
+            data['indexed_with'] = 'claude-vision-catalog'
+            return data
+
+        except json.JSONDecodeError as e:
+            print(f"⚠ Failed to parse catalog response as JSON: {e}")
+            return None
+        except Exception as e:
+            print(f"✗ Error in catalog_page: {e}")
+            return None
+
     def index_page(self, image_path: str, page_num: int) -> Optional[Dict[str, Any]]:
         """
         Index a schematic page by extracting structured data
@@ -130,48 +228,11 @@ If a field has no data, return an empty array or empty string. For sheet metadat
 """
 
         try:
-            # Call Vision API
-            message = self.client.messages.create(
-                model="claude-3-5-sonnet-20241022",
-                max_tokens=2048,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "image",
-                                "source": {
-                                    "type": "base64",
-                                    "media_type": self._get_image_media_type(image_path),
-                                    "data": image_data,
-                                },
-                            },
-                            {
-                                "type": "text",
-                                "text": prompt
-                            }
-                        ],
-                    }
-                ],
-            )
+            response_text = self._call_vision(image_path, prompt, max_tokens=2048)
+            if not response_text:
+                return None
 
-            # Parse response
-            response_text = message.content[0].text
-
-            # Extract JSON from response (might have markdown code blocks)
-            if "```json" in response_text:
-                json_start = response_text.find("```json") + 7
-                json_end = response_text.find("```", json_start)
-                response_text = response_text[json_start:json_end].strip()
-            elif "```" in response_text:
-                json_start = response_text.find("```") + 3
-                json_end = response_text.find("```", json_start)
-                response_text = response_text[json_start:json_end].strip()
-
-            # Parse JSON
-            extracted_data = json.loads(response_text)
-
-            # Add metadata
+            extracted_data = self._parse_json_response(response_text)
             extracted_data['page_number'] = page_num
             extracted_data['indexed_with'] = 'claude-vision'
 
@@ -179,7 +240,6 @@ If a field has no data, return an empty array or empty string. For sheet metadat
 
         except json.JSONDecodeError as e:
             print(f"⚠ Failed to parse Vision API response as JSON: {e}")
-            print(f"Response: {response_text[:200]}...")
             return None
         except Exception as e:
             print(f"✗ Error calling Vision API: {e}")

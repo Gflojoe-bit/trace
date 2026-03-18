@@ -1,0 +1,3610 @@
+{
+  "full_text": "E\nD\n\u2661\nA\nWeitergabe sowie Vervielf\u00e4ltigung dieser Unterlage, Verwertung und Mitteilung\nihres Inhaltes nicht gestattet, soweit nicht ausdr\u00fccklich zugestanden.\nZuwiderhandlungen verpflichten zu Schadenersatz.\nAlle Rechte f\u00fcr den Fall der Patenterteilung oder GM-Eintragung vorbehalten.\n1\n2\n3\n-SG1\n+MHI\nMV switch cell\n-W1902\n4160 V 3 PHASE / 60 Hz\n4\n5\n6\n-CB1\nCopying of this document, and giving it to others and the use or communication\nof the contents there of are forbidden, without express authority.\nOffenders are liable to the payment of damages. All rights are reserved in the\nevent of the grant of the registration of a utility model or design.\n7\nMACHINE HOUSE\n-W7007\n1PR\u00d722 AWG,\nPROFIBUS\nKk\nL2-10PM1\nV1\n-CT1\nV2\nV3\n=61/33.3\n\u012e\nKk\n-CT2\nMAIN POWER\nMONITOR\nLL\nKk\n-PM1\n-CT3\n8\nA\nL2-SPARE-HVR-GCS\n=61/32.3\nFROM\n=61-D50\nTO\n+71-PTM1 GCS OP17\n21\nPE-busbar\n-SG1L2-PTM1+GGS =6/32.3\n120V\nGrounding Pad\nPE\nPE\nPE\nPE\nCB\n=ON\nCB\noutput\nREMOTE\n=OFF\nsupply\nTRIP BREAKER\nREMOTE\nCLOSE BREAKER\n2\nL3\nPE\n_2\nL3\n15 16 17 18\n23\n24\n6\n4\nBK\nBK\nBK\nIGN\n'\n+\nTHHN\n3x350 Kcmil cu,3x6AWG\n133% insulation\nnon-shielded\n-FDS1\n+GDW\n400A\nGROUND LEVEL\nMV SWITCH\nPE\n-W1944\n4x1x4 AWG +\nBK\nTiger Brand 8KV\n-W1944.1\n4x1x4 AWG\nTiger Brand 8KV\nBK\nBK\nGN\n+\nPOWER\n-X100\n+GDW\n-X200\n+GDW\nPE\n-W1884\n3x12 AWG,\nMC1\n-HTR1\n+GDW\nBK\n10HTR1 1\nBC\nRD\n10HTR1 2\nPO\n=41/109.3\n=41/109.3\nOHTR1 PE =41/109.4\nBARE\n3/0 AWG\nconstruction\n-W1944.2\n4x1x4 AWG\nTiger Brand 8KV\n-W1944.3\n1x4 AWG\n+\n++\nTiger Brand 8KV\nsliding contact shoe\n4160 V\n3 PHASE / 60 Hz\n-W2035\n2 AWG\n3x12 AWG,\nBK\nRD\n+\nTC1\nconstruction\nT\n/102.3\n-Q1;PE\n/102.3--01:1\n/102.4-01:2\n/102.4 01:3\n4.1.2 10-SG1-CBON:15\n4.1.2 10-SG1-CBON:16\n102.3 10-SG1-120V:21\n102.4 10-SG1-120V:22\n-W2061\n3x12 AWG,\nBK\nRD\nRO\nGN\nTC1\n-PB1\n+ERK-v-1.\n13\nPE\n14\n-W2702\n3x12 AWG,\nTC1\nBC\nBK\nPE-busbar\nRD \u00a1GN\n0\nD\n71/106.2 10+E3-X11:1\n71/106.2 10+E3-X11:2\n71/106.3 10+E3-X11:PE_\nE\n\u0baa\n[\nB",
+  "detections": [
+    {
+      "text": "E",
+      "x": 169,
+      "y": 1860,
+      "width": 13,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "D",
+      "x": 168,
+      "y": 1514,
+      "width": 15,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "\u2661",
+      "x": 168,
+      "y": 824,
+      "width": 11,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "A",
+      "x": 168,
+      "y": 473,
+      "width": 17,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Weitergabe",
+      "x": 211,
+      "y": 94,
+      "width": 134,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "sowie",
+      "x": 359,
+      "y": 94,
+      "width": 63,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Vervielf\u00e4ltigung",
+      "x": 435,
+      "y": 94,
+      "width": 189,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "dieser",
+      "x": 638,
+      "y": 94,
+      "width": 71,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Unterlage",
+      "x": 723,
+      "y": 94,
+      "width": 114,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ",",
+      "x": 839,
+      "y": 94,
+      "width": 6,
+      "height": 25,
+      "orientation": "vertical"
+    },
+    {
+      "text": "Verwertung",
+      "x": 857,
+      "y": 94,
+      "width": 140,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "und",
+      "x": 1008,
+      "y": 94,
+      "width": 40,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Mitteilung",
+      "x": 1062,
+      "y": 94,
+      "width": 116,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "ihres",
+      "x": 212,
+      "y": 122,
+      "width": 59,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Inhaltes",
+      "x": 282,
+      "y": 122,
+      "width": 95,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "nicht",
+      "x": 390,
+      "y": 122,
+      "width": 55,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "gestattet",
+      "x": 458,
+      "y": 122,
+      "width": 114,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ",",
+      "x": 574,
+      "y": 122,
+      "width": 7,
+      "height": 25,
+      "orientation": "vertical"
+    },
+    {
+      "text": "soweit",
+      "x": 595,
+      "y": 122,
+      "width": 74,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "nicht",
+      "x": 683,
+      "y": 122,
+      "width": 54,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "ausdr\u00fccklich",
+      "x": 752,
+      "y": 122,
+      "width": 143,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "zugestanden",
+      "x": 909,
+      "y": 122,
+      "width": 148,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ".",
+      "x": 1059,
+      "y": 122,
+      "width": 6,
+      "height": 25,
+      "orientation": "vertical"
+    },
+    {
+      "text": "Zuwiderhandlungen",
+      "x": 211,
+      "y": 150,
+      "width": 224,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "verpflichten",
+      "x": 449,
+      "y": 150,
+      "width": 141,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "zu",
+      "x": 605,
+      "y": 150,
+      "width": 24,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Schadenersatz",
+      "x": 644,
+      "y": 150,
+      "width": 173,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ".",
+      "x": 820,
+      "y": 150,
+      "width": 4,
+      "height": 25,
+      "orientation": "vertical"
+    },
+    {
+      "text": "Alle",
+      "x": 212,
+      "y": 176,
+      "width": 46,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Rechte",
+      "x": 271,
+      "y": 176,
+      "width": 80,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "f\u00fcr",
+      "x": 364,
+      "y": 176,
+      "width": 38,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "den",
+      "x": 413,
+      "y": 176,
+      "width": 38,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Fall",
+      "x": 468,
+      "y": 176,
+      "width": 40,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "der",
+      "x": 522,
+      "y": 176,
+      "width": 37,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Patenterteilung",
+      "x": 573,
+      "y": 176,
+      "width": 185,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "oder",
+      "x": 772,
+      "y": 176,
+      "width": 53,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "GM",
+      "x": 837,
+      "y": 176,
+      "width": 31,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 871,
+      "y": 176,
+      "width": 11,
+      "height": 26,
+      "orientation": "vertical"
+    },
+    {
+      "text": "Eintragung",
+      "x": 884,
+      "y": 176,
+      "width": 125,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "vorbehalten",
+      "x": 1022,
+      "y": 176,
+      "width": 140,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ".",
+      "x": 1164,
+      "y": 176,
+      "width": 6,
+      "height": 26,
+      "orientation": "vertical"
+    },
+    {
+      "text": "1",
+      "x": 334,
+      "y": 218,
+      "width": 8,
+      "height": 17,
+      "orientation": "vertical"
+    },
+    {
+      "text": "2",
+      "x": 685,
+      "y": 218,
+      "width": 11,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "3",
+      "x": 1080,
+      "y": 217,
+      "width": 11,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-SG1",
+      "x": 377,
+      "y": 311,
+      "width": 75,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 402,
+      "y": 346,
+      "width": 10,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "MHI",
+      "x": 415,
+      "y": 346,
+      "width": 38,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "MV",
+      "x": 278,
+      "y": 374,
+      "width": 36,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "switch",
+      "x": 327,
+      "y": 374,
+      "width": 74,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "cell",
+      "x": 413,
+      "y": 374,
+      "width": 43,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-W1902",
+      "x": 388,
+      "y": 1192,
+      "width": 85,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "4160",
+      "x": 1103,
+      "y": 355,
+      "width": 53,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "V",
+      "x": 1168,
+      "y": 355,
+      "width": 16,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "3",
+      "x": 1210,
+      "y": 355,
+      "width": 12,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PHASE",
+      "x": 1236,
+      "y": 355,
+      "width": 76,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/",
+      "x": 1327,
+      "y": 355,
+      "width": 13,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "60",
+      "x": 1355,
+      "y": 355,
+      "width": 27,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Hz",
+      "x": 1395,
+      "y": 355,
+      "width": 29,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "4",
+      "x": 1493,
+      "y": 219,
+      "width": 15,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "5",
+      "x": 1887,
+      "y": 218,
+      "width": 12,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "6",
+      "x": 2302,
+      "y": 219,
+      "width": 11,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-CB1",
+      "x": 1524,
+      "y": 489,
+      "width": 72,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Copying",
+      "x": 2337,
+      "y": 93,
+      "width": 88,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "of",
+      "x": 2438,
+      "y": 93,
+      "width": 26,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "this",
+      "x": 2477,
+      "y": 93,
+      "width": 43,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "document",
+      "x": 2533,
+      "y": 93,
+      "width": 108,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ",",
+      "x": 2642,
+      "y": 93,
+      "width": 7,
+      "height": 27,
+      "orientation": "vertical"
+    },
+    {
+      "text": "and",
+      "x": 2662,
+      "y": 93,
+      "width": 40,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "giving",
+      "x": 2714,
+      "y": 93,
+      "width": 66,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "it",
+      "x": 2794,
+      "y": 93,
+      "width": 15,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "to",
+      "x": 2824,
+      "y": 93,
+      "width": 23,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "others",
+      "x": 2862,
+      "y": 93,
+      "width": 77,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "and",
+      "x": 2952,
+      "y": 93,
+      "width": 39,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "the",
+      "x": 3004,
+      "y": 93,
+      "width": 38,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "use",
+      "x": 3056,
+      "y": 93,
+      "width": 40,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "or",
+      "x": 3109,
+      "y": 93,
+      "width": 26,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "communication",
+      "x": 3146,
+      "y": 93,
+      "width": 165,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "of",
+      "x": 2338,
+      "y": 118,
+      "width": 26,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "the",
+      "x": 2375,
+      "y": 118,
+      "width": 40,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "contents",
+      "x": 2426,
+      "y": 118,
+      "width": 105,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "there",
+      "x": 2543,
+      "y": 119,
+      "width": 64,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "of",
+      "x": 2621,
+      "y": 119,
+      "width": 24,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "are",
+      "x": 2657,
+      "y": 119,
+      "width": 39,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "forbidden",
+      "x": 2708,
+      "y": 119,
+      "width": 110,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ",",
+      "x": 2821,
+      "y": 120,
+      "width": 7,
+      "height": 25,
+      "orientation": "vertical"
+    },
+    {
+      "text": "without",
+      "x": 2840,
+      "y": 121,
+      "width": 86,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "express",
+      "x": 2939,
+      "y": 121,
+      "width": 94,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "authority",
+      "x": 3046,
+      "y": 121,
+      "width": 111,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ".",
+      "x": 3156,
+      "y": 123,
+      "width": 8,
+      "height": 25,
+      "orientation": "vertical"
+    },
+    {
+      "text": "Offenders",
+      "x": 2337,
+      "y": 150,
+      "width": 120,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "are",
+      "x": 2470,
+      "y": 150,
+      "width": 39,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "liable",
+      "x": 2521,
+      "y": 150,
+      "width": 62,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "to",
+      "x": 2596,
+      "y": 150,
+      "width": 24,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "the",
+      "x": 2635,
+      "y": 150,
+      "width": 36,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "payment",
+      "x": 2685,
+      "y": 150,
+      "width": 96,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "of",
+      "x": 2795,
+      "y": 150,
+      "width": 25,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "damages",
+      "x": 2833,
+      "y": 150,
+      "width": 97,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ".",
+      "x": 2933,
+      "y": 150,
+      "width": 4,
+      "height": 24,
+      "orientation": "vertical"
+    },
+    {
+      "text": "All",
+      "x": 2952,
+      "y": 150,
+      "width": 31,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "rights",
+      "x": 2998,
+      "y": 150,
+      "width": 67,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "are",
+      "x": 3080,
+      "y": 150,
+      "width": 38,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "reserved",
+      "x": 3131,
+      "y": 150,
+      "width": 105,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "in",
+      "x": 3249,
+      "y": 150,
+      "width": 17,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "the",
+      "x": 3281,
+      "y": 150,
+      "width": 39,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "event",
+      "x": 2336,
+      "y": 176,
+      "width": 63,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "of",
+      "x": 2414,
+      "y": 176,
+      "width": 26,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "the",
+      "x": 2452,
+      "y": 176,
+      "width": 38,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "grant",
+      "x": 2502,
+      "y": 176,
+      "width": 64,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "of",
+      "x": 2580,
+      "y": 176,
+      "width": 26,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "the",
+      "x": 2618,
+      "y": 176,
+      "width": 36,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "registration",
+      "x": 2669,
+      "y": 176,
+      "width": 140,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "of",
+      "x": 2823,
+      "y": 176,
+      "width": 25,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "a",
+      "x": 2860,
+      "y": 176,
+      "width": 11,
+      "height": 27,
+      "orientation": "vertical"
+    },
+    {
+      "text": "utility",
+      "x": 2886,
+      "y": 176,
+      "width": 70,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "model",
+      "x": 2970,
+      "y": 176,
+      "width": 65,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "or",
+      "x": 3047,
+      "y": 176,
+      "width": 24,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "design",
+      "x": 3085,
+      "y": 176,
+      "width": 73,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ".",
+      "x": 3159,
+      "y": 176,
+      "width": 7,
+      "height": 27,
+      "orientation": "vertical"
+    },
+    {
+      "text": "7",
+      "x": 2696,
+      "y": 217,
+      "width": 10,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "MACHINE",
+      "x": 2508,
+      "y": 343,
+      "width": 139,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "HOUSE",
+      "x": 2666,
+      "y": 343,
+      "width": 106,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-W7007",
+      "x": 2452,
+      "y": 562,
+      "width": 90,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "1PR",
+      "x": 2414,
+      "y": 594,
+      "width": 40,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "\u00d7",
+      "x": 2454,
+      "y": 594,
+      "width": 12,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "22",
+      "x": 2469,
+      "y": 594,
+      "width": 26,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "AWG",
+      "x": 2507,
+      "y": 595,
+      "width": 55,
+      "height": 22,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ",",
+      "x": 2573,
+      "y": 595,
+      "width": 8,
+      "height": 21,
+      "orientation": "vertical"
+    },
+    {
+      "text": "PROFIBUS",
+      "x": 2468,
+      "y": 624,
+      "width": 111,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Kk",
+      "x": 1699,
+      "y": 670,
+      "width": 53,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "L2-10PM1",
+      "x": 2451,
+      "y": 677,
+      "width": 86,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "V1",
+      "x": 1962,
+      "y": 695,
+      "width": 22,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-CT1",
+      "x": 1523,
+      "y": 702,
+      "width": 72,
+      "height": 32,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "V2",
+      "x": 2038,
+      "y": 696,
+      "width": 28,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "V3",
+      "x": 2118,
+      "y": 696,
+      "width": 25,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "=",
+      "x": 2337,
+      "y": 689,
+      "width": 9,
+      "height": 20,
+      "orientation": "vertical"
+    },
+    {
+      "text": "61",
+      "x": 2350,
+      "y": 688,
+      "width": 23,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/",
+      "x": 2375,
+      "y": 688,
+      "width": 13,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "33.3",
+      "x": 2391,
+      "y": 688,
+      "width": 47,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "\u012e",
+      "x": 1737,
+      "y": 750,
+      "width": 8,
+      "height": 17,
+      "orientation": "vertical"
+    },
+    {
+      "text": "Kk",
+      "x": 1659,
+      "y": 788,
+      "width": 53,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-CT2",
+      "x": 1518,
+      "y": 824,
+      "width": 77,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "MAIN",
+      "x": 1977,
+      "y": 788,
+      "width": 54,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "POWER",
+      "x": 2044,
+      "y": 788,
+      "width": 82,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "MONITOR",
+      "x": 2001,
+      "y": 827,
+      "width": 102,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "LL",
+      "x": 1661,
+      "y": 867,
+      "width": 45,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Kk",
+      "x": 1620,
+      "y": 905,
+      "width": 52,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-PM1",
+      "x": 2014,
+      "y": 922,
+      "width": 76,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-CT3",
+      "x": 1517,
+      "y": 939,
+      "width": 78,
+      "height": 31,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "8",
+      "x": 3109,
+      "y": 217,
+      "width": 11,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "A",
+      "x": 3322,
+      "y": 475,
+      "width": 16,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "L2",
+      "x": 2836,
+      "y": 522,
+      "width": 22,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2859,
+      "y": 522,
+      "width": 8,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "SPARE",
+      "x": 2870,
+      "y": 522,
+      "width": 62,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2933,
+      "y": 522,
+      "width": 9,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "HVR",
+      "x": 2944,
+      "y": 522,
+      "width": 39,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2984,
+      "y": 522,
+      "width": 10,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "GCS",
+      "x": 2996,
+      "y": 521,
+      "width": 34,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "=",
+      "x": 3044,
+      "y": 532,
+      "width": 10,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "61",
+      "x": 3057,
+      "y": 532,
+      "width": 21,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/",
+      "x": 3082,
+      "y": 532,
+      "width": 13,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "32.3",
+      "x": 3099,
+      "y": 532,
+      "width": 46,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "FROM",
+      "x": 2494,
+      "y": 787,
+      "width": 61,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "=",
+      "x": 2478,
+      "y": 827,
+      "width": 11,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "61",
+      "x": 2492,
+      "y": 827,
+      "width": 21,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2516,
+      "y": 827,
+      "width": 11,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "D50",
+      "x": 2529,
+      "y": 827,
+      "width": 41,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "TO",
+      "x": 2805,
+      "y": 789,
+      "width": 30,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 2705,
+      "y": 826,
+      "width": 10,
+      "height": 21,
+      "orientation": "vertical"
+    },
+    {
+      "text": "71",
+      "x": 2718,
+      "y": 826,
+      "width": 21,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2742,
+      "y": 826,
+      "width": 10,
+      "height": 21,
+      "orientation": "vertical"
+    },
+    {
+      "text": "PTM1",
+      "x": 2755,
+      "y": 826,
+      "width": 56,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "GCS",
+      "x": 2826,
+      "y": 826,
+      "width": 44,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "OP17",
+      "x": 2882,
+      "y": 826,
+      "width": 55,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "21",
+      "x": 2513,
+      "y": 887,
+      "width": 23,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE",
+      "x": 2658,
+      "y": 972,
+      "width": 21,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2680,
+      "y": 972,
+      "width": 8,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "busbar",
+      "x": 2690,
+      "y": 972,
+      "width": 57,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-SG1L2",
+      "x": 3095,
+      "y": 670,
+      "width": 68,
+      "height": 30,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 3161,
+      "y": 674,
+      "width": 9,
+      "height": 25,
+      "orientation": "vertical"
+    },
+    {
+      "text": "PTM1",
+      "x": 3173,
+      "y": 675,
+      "width": 49,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 3219,
+      "y": 678,
+      "width": 11,
+      "height": 26,
+      "orientation": "vertical"
+    },
+    {
+      "text": "GGS",
+      "x": 3231,
+      "y": 678,
+      "width": 39,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "=",
+      "x": 3280,
+      "y": 681,
+      "width": 12,
+      "height": 26,
+      "orientation": "vertical"
+    },
+    {
+      "text": "6",
+      "x": 3291,
+      "y": 682,
+      "width": 17,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/",
+      "x": 3316,
+      "y": 683,
+      "width": 20,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "32.3",
+      "x": 3333,
+      "y": 684,
+      "width": 47,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "120V",
+      "x": 2340,
+      "y": 1006,
+      "width": 53,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Grounding",
+      "x": 1057,
+      "y": 1024,
+      "width": 92,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Pad",
+      "x": 1159,
+      "y": 1023,
+      "width": 34,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE",
+      "x": 792,
+      "y": 1069,
+      "width": 24,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE",
+      "x": 970,
+      "y": 1069,
+      "width": 23,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE",
+      "x": 1463,
+      "y": 1069,
+      "width": 21,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE",
+      "x": 1561,
+      "y": 1069,
+      "width": 23,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "CB",
+      "x": 2018,
+      "y": 1045,
+      "width": 27,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "=",
+      "x": 2009,
+      "y": 1084,
+      "width": 12,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "ON",
+      "x": 2023,
+      "y": 1082,
+      "width": 30,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "CB",
+      "x": 2135,
+      "y": 1045,
+      "width": 29,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "output",
+      "x": 2328,
+      "y": 1044,
+      "width": 78,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "REMOTE",
+      "x": 2597,
+      "y": 1044,
+      "width": 91,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "=",
+      "x": 2121,
+      "y": 1084,
+      "width": 11,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "OFF",
+      "x": 2134,
+      "y": 1082,
+      "width": 43,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "supply",
+      "x": 2329,
+      "y": 1084,
+      "width": 75,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "TRIP",
+      "x": 2558,
+      "y": 1083,
+      "width": 49,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "BREAKER",
+      "x": 2622,
+      "y": 1083,
+      "width": 107,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "REMOTE",
+      "x": 3012,
+      "y": 1044,
+      "width": 89,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "CLOSE",
+      "x": 2960,
+      "y": 1083,
+      "width": 73,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "BREAKER",
+      "x": 3045,
+      "y": 1083,
+      "width": 109,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "2",
+      "x": 646,
+      "y": 1130,
+      "width": 10,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "L3",
+      "x": 715,
+      "y": 1129,
+      "width": 19,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE",
+      "x": 977,
+      "y": 1129,
+      "width": 15,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "_2",
+      "x": 1722,
+      "y": 1128,
+      "width": 16,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "L3",
+      "x": 1798,
+      "y": 1129,
+      "width": 20,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "15",
+      "x": 1994,
+      "y": 1129,
+      "width": 19,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "16",
+      "x": 2053,
+      "y": 1130,
+      "width": 19,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "17",
+      "x": 2114,
+      "y": 1129,
+      "width": 16,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "18",
+      "x": 2173,
+      "y": 1130,
+      "width": 17,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "23",
+      "x": 2309,
+      "y": 1130,
+      "width": 21,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "24",
+      "x": 2386,
+      "y": 1129,
+      "width": 25,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "6",
+      "x": 2664,
+      "y": 1130,
+      "width": 9,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "4",
+      "x": 3077,
+      "y": 1131,
+      "width": 12,
+      "height": 11,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "BK",
+      "x": 561,
+      "y": 1221,
+      "width": 30,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "BK",
+      "x": 640,
+      "y": 1222,
+      "width": 29,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "BK",
+      "x": 719,
+      "y": 1222,
+      "width": 29,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "IGN",
+      "x": 791,
+      "y": 1222,
+      "width": 35,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "'",
+      "x": 507,
+      "y": 1243,
+      "width": 5,
+      "height": 5,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 522,
+      "y": 1240,
+      "width": 29,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "THHN",
+      "x": 452,
+      "y": 1255,
+      "width": 59,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "3x350",
+      "x": 214,
+      "y": 1223,
+      "width": 68,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Kcmil",
+      "x": 295,
+      "y": 1223,
+      "width": 58,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "cu",
+      "x": 365,
+      "y": 1223,
+      "width": 25,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ",",
+      "x": 392,
+      "y": 1223,
+      "width": 8,
+      "height": 23,
+      "orientation": "vertical"
+    },
+    {
+      "text": "3x6AWG",
+      "x": 399,
+      "y": 1223,
+      "width": 95,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "133",
+      "x": 241,
+      "y": 1300,
+      "width": 37,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "%",
+      "x": 278,
+      "y": 1300,
+      "width": 27,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "insulation",
+      "x": 320,
+      "y": 1300,
+      "width": 114,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "non",
+      "x": 263,
+      "y": 1340,
+      "width": 37,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 303,
+      "y": 1340,
+      "width": 10,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "shielded",
+      "x": 316,
+      "y": 1339,
+      "width": 95,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-FDS1",
+      "x": 397,
+      "y": 1532,
+      "width": 96,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 428,
+      "y": 1566,
+      "width": 10,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "GDW",
+      "x": 440,
+      "y": 1564,
+      "width": 50,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "400A",
+      "x": 432,
+      "y": 1596,
+      "width": 60,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "GROUND",
+      "x": 315,
+      "y": 1625,
+      "width": 91,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "LEVEL",
+      "x": 420,
+      "y": 1625,
+      "width": 72,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "MV",
+      "x": 345,
+      "y": 1665,
+      "width": 36,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "SWITCH",
+      "x": 406,
+      "y": 1665,
+      "width": 86,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE",
+      "x": 797,
+      "y": 1686,
+      "width": 28,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-W1944",
+      "x": 325,
+      "y": 1745,
+      "width": 90,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "4x1x4",
+      "x": 296,
+      "y": 1771,
+      "width": 72,
+      "height": 33,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "AWG",
+      "x": 380,
+      "y": 1774,
+      "width": 56,
+      "height": 33,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 466,
+      "y": 1777,
+      "width": 21,
+      "height": 31,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "BK",
+      "x": 561,
+      "y": 1773,
+      "width": 29,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Tiger",
+      "x": 253,
+      "y": 1805,
+      "width": 59,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Brand",
+      "x": 325,
+      "y": 1802,
+      "width": 69,
+      "height": 29,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "8KV",
+      "x": 406,
+      "y": 1801,
+      "width": 49,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-W1944.1",
+      "x": 309,
+      "y": 1862,
+      "width": 106,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "4x1x4",
+      "x": 299,
+      "y": 1896,
+      "width": 68,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "AWG",
+      "x": 380,
+      "y": 1896,
+      "width": 55,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Tiger",
+      "x": 254,
+      "y": 1925,
+      "width": 58,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Brand",
+      "x": 325,
+      "y": 1924,
+      "width": 69,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "8KV",
+      "x": 405,
+      "y": 1923,
+      "width": 49,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "BK",
+      "x": 719,
+      "y": 1773,
+      "width": 29,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "BK",
+      "x": 640,
+      "y": 1852,
+      "width": 30,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "GN",
+      "x": 798,
+      "y": 1853,
+      "width": 27,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 467,
+      "y": 1913,
+      "width": 17,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "POWER",
+      "x": 238,
+      "y": 2089,
+      "width": 81,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-X100",
+      "x": 424,
+      "y": 2017,
+      "width": 50,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 427,
+      "y": 2033,
+      "width": 8,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "GDW",
+      "x": 436,
+      "y": 2033,
+      "width": 35,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-X200",
+      "x": 501,
+      "y": 2077,
+      "width": 52,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 505,
+      "y": 2094,
+      "width": 8,
+      "height": 13,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "GDW",
+      "x": 513,
+      "y": 2092,
+      "width": 36,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE",
+      "x": 798,
+      "y": 1428,
+      "width": 27,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-W1884",
+      "x": 839,
+      "y": 1351,
+      "width": 87,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "3x12",
+      "x": 829,
+      "y": 1382,
+      "width": 49,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "AWG",
+      "x": 893,
+      "y": 1382,
+      "width": 54,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ",",
+      "x": 959,
+      "y": 1382,
+      "width": 8,
+      "height": 23,
+      "orientation": "vertical"
+    },
+    {
+      "text": "MC1",
+      "x": 926,
+      "y": 1414,
+      "width": 39,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-HTR1",
+      "x": 889,
+      "y": 1512,
+      "width": 95,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 920,
+      "y": 1547,
+      "width": 10,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "GDW",
+      "x": 932,
+      "y": 1546,
+      "width": 50,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "BK",
+      "x": 1034,
+      "y": 1380,
+      "width": 29,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "10HTR1",
+      "x": 1002,
+      "y": 1311,
+      "width": 23,
+      "height": 68,
+      "orientation": "vertical"
+    },
+    {
+      "text": "1",
+      "x": 1006,
+      "y": 1290,
+      "width": 20,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "BC",
+      "x": 1038,
+      "y": 1358,
+      "width": 24,
+      "height": 47,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "RD",
+      "x": 1152,
+      "y": 1380,
+      "width": 30,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "10HTR1",
+      "x": 1121,
+      "y": 1315,
+      "width": 22,
+      "height": 67,
+      "orientation": "vertical"
+    },
+    {
+      "text": "2",
+      "x": 1124,
+      "y": 1292,
+      "width": 19,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PO",
+      "x": 1154,
+      "y": 1352,
+      "width": 27,
+      "height": 52,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "=",
+      "x": 1018,
+      "y": 1273,
+      "width": 19,
+      "height": 9,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "41",
+      "x": 1017,
+      "y": 1244,
+      "width": 19,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/",
+      "x": 1017,
+      "y": 1231,
+      "width": 19,
+      "height": 12,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "109.3",
+      "x": 1015,
+      "y": 1170,
+      "width": 21,
+      "height": 55,
+      "orientation": "vertical"
+    },
+    {
+      "text": "=",
+      "x": 1133,
+      "y": 1273,
+      "width": 21,
+      "height": 9,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "41",
+      "x": 1133,
+      "y": 1243,
+      "width": 21,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/",
+      "x": 1133,
+      "y": 1229,
+      "width": 21,
+      "height": 13,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "109.3",
+      "x": 1133,
+      "y": 1169,
+      "width": 23,
+      "height": 56,
+      "orientation": "vertical"
+    },
+    {
+      "text": "OHTR1",
+      "x": 1198,
+      "y": 1328,
+      "width": 30,
+      "height": 56,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE",
+      "x": 1202,
+      "y": 1294,
+      "width": 27,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "=",
+      "x": 1204,
+      "y": 1272,
+      "width": 27,
+      "height": 12,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "41",
+      "x": 1205,
+      "y": 1243,
+      "width": 28,
+      "height": 29,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/",
+      "x": 1207,
+      "y": 1228,
+      "width": 27,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "109.4",
+      "x": 1207,
+      "y": 1165,
+      "width": 30,
+      "height": 62,
+      "orientation": "vertical"
+    },
+    {
+      "text": "BARE",
+      "x": 1231,
+      "y": 1378,
+      "width": 59,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "3/0",
+      "x": 1351,
+      "y": 1203,
+      "width": 37,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "AWG",
+      "x": 1398,
+      "y": 1203,
+      "width": 44,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "construction",
+      "x": 1289,
+      "y": 1301,
+      "width": 146,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-W1944.2",
+      "x": 954,
+      "y": 1746,
+      "width": 110,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "4x1x4",
+      "x": 949,
+      "y": 1778,
+      "width": 68,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "AWG",
+      "x": 1031,
+      "y": 1778,
+      "width": 54,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Tiger",
+      "x": 904,
+      "y": 1806,
+      "width": 58,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Brand",
+      "x": 975,
+      "y": 1805,
+      "width": 68,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "8KV",
+      "x": 1055,
+      "y": 1804,
+      "width": 49,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-W1944.3",
+      "x": 954,
+      "y": 1862,
+      "width": 111,
+      "height": 22,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "1x4",
+      "x": 979,
+      "y": 1896,
+      "width": 37,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "AWG",
+      "x": 1031,
+      "y": 1896,
+      "width": 54,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 1107,
+      "y": 1793,
+      "width": 29,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "++",
+      "x": 1088,
+      "y": 1911,
+      "width": 46,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Tiger",
+      "x": 904,
+      "y": 1925,
+      "width": 59,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Brand",
+      "x": 975,
+      "y": 1924,
+      "width": 67,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "8KV",
+      "x": 1056,
+      "y": 1923,
+      "width": 47,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "sliding",
+      "x": 874,
+      "y": 1964,
+      "width": 100,
+      "height": 37,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "contact",
+      "x": 995,
+      "y": 1962,
+      "width": 120,
+      "height": 37,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "shoe",
+      "x": 1136,
+      "y": 1961,
+      "width": 72,
+      "height": 36,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "4160",
+      "x": 1049,
+      "y": 2029,
+      "width": 76,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "V",
+      "x": 1141,
+      "y": 2029,
+      "width": 25,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "3",
+      "x": 1049,
+      "y": 2084,
+      "width": 19,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PHASE",
+      "x": 1085,
+      "y": 2084,
+      "width": 109,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/",
+      "x": 1215,
+      "y": 2084,
+      "width": 19,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "60",
+      "x": 1254,
+      "y": 2084,
+      "width": 37,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "Hz",
+      "x": 1310,
+      "y": 2084,
+      "width": 40,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-W2035",
+      "x": 2098,
+      "y": 1489,
+      "width": 88,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "2",
+      "x": 1451,
+      "y": 1519,
+      "width": 10,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "AWG",
+      "x": 1471,
+      "y": 1519,
+      "width": 44,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "3x12",
+      "x": 2090,
+      "y": 1518,
+      "width": 50,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "AWG",
+      "x": 2153,
+      "y": 1520,
+      "width": 55,
+      "height": 23,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ",",
+      "x": 2219,
+      "y": 1522,
+      "width": 10,
+      "height": 21,
+      "orientation": "vertical"
+    },
+    {
+      "text": "BK",
+      "x": 2314,
+      "y": 1518,
+      "width": 30,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "RD",
+      "x": 2393,
+      "y": 1518,
+      "width": 30,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 2238,
+      "y": 1538,
+      "width": 21,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "TC1",
+      "x": 2188,
+      "y": 1551,
+      "width": 39,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "construction",
+      "x": 1367,
+      "y": 1971,
+      "width": 147,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "T",
+      "x": 1460,
+      "y": 2034,
+      "width": 33,
+      "height": 36,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/102.3",
+      "x": 1547,
+      "y": 2009,
+      "width": 22,
+      "height": 75,
+      "orientation": "vertical"
+    },
+    {
+      "text": "-Q1",
+      "x": 1538,
+      "y": 1962,
+      "width": 17,
+      "height": 32,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ";",
+      "x": 1538,
+      "y": 1958,
+      "width": 16,
+      "height": 4,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE",
+      "x": 1538,
+      "y": 1935,
+      "width": 16,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/102.3--01:1",
+      "x": 1611,
+      "y": 1942,
+      "width": 42,
+      "height": 144,
+      "orientation": "vertical"
+    },
+    {
+      "text": "/102.4-01:2",
+      "x": 1692,
+      "y": 1941,
+      "width": 39,
+      "height": 146,
+      "orientation": "vertical"
+    },
+    {
+      "text": "/102.4",
+      "x": 1779,
+      "y": 2012,
+      "width": 31,
+      "height": 75,
+      "orientation": "vertical"
+    },
+    {
+      "text": "01",
+      "x": 1774,
+      "y": 1958,
+      "width": 24,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ":",
+      "x": 1773,
+      "y": 1953,
+      "width": 22,
+      "height": 11,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "3",
+      "x": 1771,
+      "y": 1943,
+      "width": 23,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "4.1.2",
+      "x": 1975,
+      "y": 2048,
+      "width": 29,
+      "height": 57,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "10",
+      "x": 1973,
+      "y": 2012,
+      "width": 27,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 1972,
+      "y": 2001,
+      "width": 26,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "SG1",
+      "x": 1970,
+      "y": 1967,
+      "width": 28,
+      "height": 38,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 1969,
+      "y": 1956,
+      "width": 26,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "CBON",
+      "x": 1966,
+      "y": 1911,
+      "width": 29,
+      "height": 50,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ":",
+      "x": 1967,
+      "y": 1906,
+      "width": 25,
+      "height": 5,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "15",
+      "x": 1965,
+      "y": 1885,
+      "width": 26,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "4.1.2",
+      "x": 2035,
+      "y": 2048,
+      "width": 28,
+      "height": 56,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "10",
+      "x": 2034,
+      "y": 2011,
+      "width": 24,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2032,
+      "y": 2000,
+      "width": 24,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "SG1",
+      "x": 2031,
+      "y": 1967,
+      "width": 25,
+      "height": 36,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2029,
+      "y": 1957,
+      "width": 24,
+      "height": 12,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "CBON",
+      "x": 2026,
+      "y": 1910,
+      "width": 27,
+      "height": 50,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ":",
+      "x": 2026,
+      "y": 1904,
+      "width": 23,
+      "height": 7,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "16",
+      "x": 2025,
+      "y": 1885,
+      "width": 24,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "102.3",
+      "x": 2290,
+      "y": 2049,
+      "width": 29,
+      "height": 58,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "10",
+      "x": 2289,
+      "y": 2011,
+      "width": 25,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2287,
+      "y": 2000,
+      "width": 25,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "SG1-120V",
+      "x": 2281,
+      "y": 1915,
+      "width": 31,
+      "height": 88,
+      "orientation": "vertical"
+    },
+    {
+      "text": ":",
+      "x": 2282,
+      "y": 1910,
+      "width": 24,
+      "height": 8,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "21",
+      "x": 2280,
+      "y": 1890,
+      "width": 26,
+      "height": 22,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "102.4",
+      "x": 2369,
+      "y": 2049,
+      "width": 29,
+      "height": 58,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "10",
+      "x": 2368,
+      "y": 2011,
+      "width": 25,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2366,
+      "y": 2001,
+      "width": 25,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "SG1-120V",
+      "x": 2360,
+      "y": 1915,
+      "width": 31,
+      "height": 89,
+      "orientation": "vertical"
+    },
+    {
+      "text": ":",
+      "x": 2361,
+      "y": 1910,
+      "width": 24,
+      "height": 7,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "22",
+      "x": 2358,
+      "y": 1886,
+      "width": 27,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-W2061",
+      "x": 2417,
+      "y": 1273,
+      "width": 86,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "3x12",
+      "x": 2405,
+      "y": 1301,
+      "width": 50,
+      "height": 24,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "AWG",
+      "x": 2468,
+      "y": 1302,
+      "width": 56,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ",",
+      "x": 2534,
+      "y": 1305,
+      "width": 9,
+      "height": 22,
+      "orientation": "vertical"
+    },
+    {
+      "text": "BK",
+      "x": 2610,
+      "y": 1300,
+      "width": 30,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "RD",
+      "x": 2668,
+      "y": 1301,
+      "width": 30,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "RO",
+      "x": 2669,
+      "y": 1275,
+      "width": 29,
+      "height": 51,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "GN",
+      "x": 2768,
+      "y": 1300,
+      "width": 28,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "TC1",
+      "x": 2501,
+      "y": 1329,
+      "width": 42,
+      "height": 27,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-PB1",
+      "x": 2446,
+      "y": 1770,
+      "width": 75,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 2467,
+      "y": 1789,
+      "width": 19,
+      "height": 46,
+      "orientation": "vertical"
+    },
+    {
+      "text": "ERK",
+      "x": 2482,
+      "y": 1790,
+      "width": 52,
+      "height": 49,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2525,
+      "y": 1793,
+      "width": 25,
+      "height": 47,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "v",
+      "x": 2537,
+      "y": 1794,
+      "width": 37,
+      "height": 48,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2565,
+      "y": 1797,
+      "width": 24,
+      "height": 46,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "1",
+      "x": 2574,
+      "y": 1797,
+      "width": 27,
+      "height": 47,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ".",
+      "x": 2591,
+      "y": 1799,
+      "width": 20,
+      "height": 46,
+      "orientation": "vertical"
+    },
+    {
+      "text": "13",
+      "x": 2610,
+      "y": 1758,
+      "width": 22,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE",
+      "x": 2647,
+      "y": 1814,
+      "width": 23,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "14",
+      "x": 2610,
+      "y": 1868,
+      "width": 23,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-W2702",
+      "x": 2827,
+      "y": 1488,
+      "width": 87,
+      "height": 21,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "3x12",
+      "x": 2819,
+      "y": 1521,
+      "width": 48,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "AWG",
+      "x": 2883,
+      "y": 1521,
+      "width": 53,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ",",
+      "x": 2949,
+      "y": 1522,
+      "width": 10,
+      "height": 20,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "TC1",
+      "x": 2917,
+      "y": 1553,
+      "width": 37,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "BC",
+      "x": 3024,
+      "y": 1494,
+      "width": 25,
+      "height": 50,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "BK",
+      "x": 3024,
+      "y": 1517,
+      "width": 28,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE",
+      "x": 3072,
+      "y": 971,
+      "width": 20,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 3092,
+      "y": 971,
+      "width": 8,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "busbar",
+      "x": 3103,
+      "y": 971,
+      "width": 56,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "RD",
+      "x": 3083,
+      "y": 1518,
+      "width": 30,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "\u00a1",
+      "x": 3172,
+      "y": 1515,
+      "width": 7,
+      "height": 22,
+      "orientation": "vertical"
+    },
+    {
+      "text": "GN",
+      "x": 3181,
+      "y": 1515,
+      "width": 29,
+      "height": 22,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "0",
+      "x": 3081,
+      "y": 1527,
+      "width": 29,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "D",
+      "x": 3323,
+      "y": 1514,
+      "width": 15,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "71",
+      "x": 3004,
+      "y": 2081,
+      "width": 29,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/",
+      "x": 3004,
+      "y": 2067,
+      "width": 27,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "106.2",
+      "x": 2998,
+      "y": 2009,
+      "width": 31,
+      "height": 59,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "10",
+      "x": 2996,
+      "y": 1972,
+      "width": 28,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 2995,
+      "y": 1961,
+      "width": 27,
+      "height": 16,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "E3",
+      "x": 2993,
+      "y": 1937,
+      "width": 28,
+      "height": 29,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 2992,
+      "y": 1927,
+      "width": 27,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "X11",
+      "x": 2990,
+      "y": 1899,
+      "width": 29,
+      "height": 33,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ":",
+      "x": 2990,
+      "y": 1896,
+      "width": 26,
+      "height": 6,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "1",
+      "x": 2989,
+      "y": 1886,
+      "width": 27,
+      "height": 11,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "71",
+      "x": 3062,
+      "y": 2081,
+      "width": 29,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/",
+      "x": 3062,
+      "y": 2067,
+      "width": 27,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "106.2",
+      "x": 3057,
+      "y": 2008,
+      "width": 31,
+      "height": 60,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "10",
+      "x": 3055,
+      "y": 1972,
+      "width": 28,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 3055,
+      "y": 1962,
+      "width": 27,
+      "height": 15,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "E3",
+      "x": 3053,
+      "y": 1938,
+      "width": 28,
+      "height": 28,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 3052,
+      "y": 1929,
+      "width": 27,
+      "height": 14,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "X11",
+      "x": 3051,
+      "y": 1901,
+      "width": 28,
+      "height": 31,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ":",
+      "x": 3051,
+      "y": 1897,
+      "width": 26,
+      "height": 5,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "2",
+      "x": 3049,
+      "y": 1884,
+      "width": 27,
+      "height": 13,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "71",
+      "x": 3162,
+      "y": 2081,
+      "width": 28,
+      "height": 26,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "/",
+      "x": 3161,
+      "y": 2066,
+      "width": 27,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "106.3",
+      "x": 3156,
+      "y": 2008,
+      "width": 31,
+      "height": 61,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "10",
+      "x": 3154,
+      "y": 1971,
+      "width": 28,
+      "height": 25,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "+",
+      "x": 3153,
+      "y": 1959,
+      "width": 27,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "E3",
+      "x": 3152,
+      "y": 1938,
+      "width": 28,
+      "height": 30,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "-",
+      "x": 3151,
+      "y": 1925,
+      "width": 27,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "X11",
+      "x": 3149,
+      "y": 1900,
+      "width": 29,
+      "height": 34,
+      "orientation": "horizontal"
+    },
+    {
+      "text": ":",
+      "x": 3149,
+      "y": 1895,
+      "width": 26,
+      "height": 6,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "PE_",
+      "x": 3147,
+      "y": 1862,
+      "width": 28,
+      "height": 36,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "E",
+      "x": 3324,
+      "y": 1860,
+      "width": 13,
+      "height": 18,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "\u0baa",
+      "x": 3324,
+      "y": 1166,
+      "width": 9,
+      "height": 17,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "[",
+      "x": 3323,
+      "y": 1166,
+      "width": 13,
+      "height": 19,
+      "orientation": "horizontal"
+    },
+    {
+      "text": "B",
+      "x": 3322,
+      "y": 828,
+      "width": 15,
+      "height": 17,
+      "orientation": "horizontal"
+    }
+  ],
+  "detection_count": 450,
+  "page_number": 1,
+  "source_pdf": "10.pdf",
+  "indexed_with": "google-vision-ocr",
+  "indexed_at": "2026-03-18T09:54:21.101907"
+}
