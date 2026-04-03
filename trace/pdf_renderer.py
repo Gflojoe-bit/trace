@@ -1,30 +1,39 @@
 """
 PDF Renderer — Converts PDF pages to images using PyMuPDF (fitz)
-Supports zone cropping for title block (RED zone) extraction.
+Supports zone cropping using boundary_dimensions.json for:
+  - GREEN zone: schematic data area
+  - RED zone (L-shape): section/location + sheet number
 """
 
+import json
 import os
 from pathlib import Path
-from typing import List
+from typing import Dict, Optional, Tuple
 
 import fitz  # PyMuPDF
 from PIL import Image
 
 
 CACHE_DIR = ".trace_cache"
+BOUNDARY_FILE = "boundary_dimensions.json"
 
-# Title block crop ratios (from actual schematics — 842x595pt pages)
-# Bottom 15% of height, right 60% of width
-TITLE_BLOCK_TOP_RATIO = 0.85      # start at 85% down the page
-TITLE_BLOCK_LEFT_RATIO = 0.40     # start at 40% from left
+
+def load_boundaries(boundary_path: str = BOUNDARY_FILE) -> Optional[Dict]:
+    """Load boundary dimensions from JSON file"""
+    path = Path(boundary_path)
+    if not path.exists():
+        return None
+    with open(path) as f:
+        return json.load(f)
 
 
 class PDFRenderer:
     """Renders PDF schematic pages to images with caching and zone cropping"""
 
-    def __init__(self, cache_dir: str = CACHE_DIR):
+    def __init__(self, cache_dir: str = CACHE_DIR, boundary_path: str = BOUNDARY_FILE):
         self.cache_dir = Path(cache_dir)
         self.cache_dir.mkdir(exist_ok=True)
+        self.boundaries = load_boundaries(boundary_path)
 
     def _cache_path(self, pdf_path: str, page_num: int, suffix: str = "") -> Path:
         """Compute cache file path for a rendered page"""
@@ -71,45 +80,47 @@ class PDFRenderer:
         doc.close()
         return str(cache_path)
 
-    def render_title_block(self, pdf_path: str, page_num: int, dpi: int = 200) -> str:
+    def render_title_block(self, pdf_path: str, page_num: int, dpi: int = 200) -> dict:
         """
-        Render just the title block (RED zone) — bottom-right corner.
-        Contains: section, sheet number, location, drawing title, drawing number.
+        Render the RED zone (L-shape) as two crops:
+          box_a: section and location (=10, +E3)
+          box_b: sheet number and total sheets
 
-        Args:
-            pdf_path: Path to the PDF file
-            page_num: Page number (1-indexed)
-            dpi: Resolution for rendering
+        Uses boundary_dimensions.json for exact pixel coordinates.
 
         Returns:
-            Path to the cropped title block PNG
+            Dict with 'box_a' and 'box_b' image paths
         """
-        cache_path = self._cache_path(pdf_path, page_num, "title")
-        if cache_path.exists():
-            return str(cache_path)
+        cache_a = self._cache_path(pdf_path, page_num, "red_a")
+        cache_b = self._cache_path(pdf_path, page_num, "red_b")
 
-        # Render full page first
+        if cache_a.exists() and cache_b.exists():
+            return {"box_a": str(cache_a), "box_b": str(cache_b)}
+
+        if not self.boundaries:
+            raise RuntimeError("boundary_dimensions.json not found")
+
         full_path = self.render_page(pdf_path, page_num, dpi)
         img = Image.open(full_path)
 
-        # Crop to title block region
-        w, h = img.size
-        left = int(w * TITLE_BLOCK_LEFT_RATIO)
-        top = int(h * TITLE_BLOCK_TOP_RATIO)
-        cropped = img.crop((left, top, w, h))
-        cropped.save(str(cache_path), "PNG")
+        tb = self.boundaries["title_block_boundary"]
 
-        return str(cache_path)
+        # Box A: section + location (wider top of L)
+        a = tb["box_a"]
+        crop_a = img.crop((a["x"], a["y"], a["x_end"], a["y_end"]))
+        crop_a.save(str(cache_a), "PNG")
+
+        # Box B: sheet number (narrower bottom of L)
+        b = tb["box_b"]
+        crop_b = img.crop((b["x"], b["y"], b["x_end"], b["y_end"]))
+        crop_b.save(str(cache_b), "PNG")
+
+        return {"box_a": str(cache_a), "box_b": str(cache_b)}
 
     def render_schematic_area(self, pdf_path: str, page_num: int, dpi: int = 200) -> str:
         """
-        Render just the schematic area (GREEN zone) — everything above the title block.
-        Contains: components, wires, connections, references.
-
-        Args:
-            pdf_path: Path to the PDF file
-            page_num: Page number (1-indexed)
-            dpi: Resolution for rendering
+        Render the GREEN zone — schematic data area.
+        Uses boundary_dimensions.json for exact pixel coordinates.
 
         Returns:
             Path to the cropped schematic area PNG
@@ -118,14 +129,14 @@ class PDFRenderer:
         if cache_path.exists():
             return str(cache_path)
 
-        # Render full page first
+        if not self.boundaries:
+            raise RuntimeError("boundary_dimensions.json not found")
+
         full_path = self.render_page(pdf_path, page_num, dpi)
         img = Image.open(full_path)
 
-        # Crop to schematic area (everything above title block)
-        w, h = img.size
-        bottom = int(h * TITLE_BLOCK_TOP_RATIO)
-        cropped = img.crop((0, 0, w, bottom))
+        sb = self.boundaries["schematic_boundary"]
+        cropped = img.crop((sb["x"], sb["y"], sb["x_end"], sb["y_end"]))
         cropped.save(str(cache_path), "PNG")
 
         return str(cache_path)

@@ -95,6 +95,10 @@ class GoogleOCR:
 
         return annotations[0].get("description", "")
 
+    def extract_full_text(self, image_path: str) -> Optional[str]:
+        """Alias for extract_text — returns full OCR text from an image."""
+        return self.extract_text(image_path)
+
     def extract_text_with_positions(self, image_path: str) -> Optional[Dict]:
         """
         Extract all text from an image WITH bounding box positions.

@@ -1,16 +1,53 @@
 """
 Pipeline — Orchestrates PDF rendering and extraction for both zones.
-RED zone: Title block catalog via Google Vision OCR (cheap/fast).
+RED zone (L-shape): Section/location + sheet number via Google Vision OCR.
 GREEN zone: Schematic area raw text extraction via Google Vision OCR.
+
+Uses boundary_dimensions.json for exact crop coordinates.
 """
 
 import json
+import re
 from pathlib import Path
 
 from trace.pdf_renderer import PDFRenderer
 from trace.google_ocr import GoogleOCR
 from trace.extraction_schema import validate_catalog, validate_schematic_text
 from trace import registry
+
+
+def _parse_red_zone(text_a: str, text_b: str) -> dict:
+    """
+    Parse text from RED zone L-shape boxes into catalog fields.
+
+    Args:
+        text_a: OCR text from box_a (section + location, e.g. "=10 +E3")
+        text_b: OCR text from box_b (sheet number, e.g. "sheet 101 103 sh.")
+
+    Returns:
+        Dict with section, location, sheet_number, total_sheets
+    """
+    result = {}
+
+    # Box A: section (=XX) and location (+XXX)
+    section_match = re.search(r'=\s*(\d+)', text_a or "")
+    if section_match:
+        result["section"] = f"={section_match.group(1)}"
+
+    location_match = re.search(r'\+\s*([A-Z0-9]+)', text_a or "")
+    if location_match:
+        result["location"] = f"+{location_match.group(1)}"
+
+    # Box B: sheet number and total sheets
+    sheet_match = re.search(r'sheet\s*(\d+)', text_b or "", re.IGNORECASE)
+    if sheet_match:
+        result["sheet_number"] = sheet_match.group(1)
+
+    total_match = re.search(r'(\d+)\s*sh', text_b or "", re.IGNORECASE)
+    if total_match:
+        result["total_sheets"] = total_match.group(1)
+
+    return result if result else None
 
 
 def catalog_pdf(pdf_path: str, dpi: int = 200,
@@ -55,16 +92,20 @@ def catalog_pdf(pdf_path: str, dpi: int = 200,
     success_count = 0
 
     for page_num in range(1, total_pages + 1):
-        # Render title block crop
-        cached = renderer.is_cached(pdf_path, page_num, "title")
-        title_img = renderer.render_title_block(pdf_path, page_num, dpi)
+        # Render RED zone crops (L-shape: box_a + box_b)
+        cached = renderer.is_cached(pdf_path, page_num, "red_a")
+        title_imgs = renderer.render_title_block(pdf_path, page_num, dpi)
         cache_status = "cached" if cached else "rendered"
 
         print(f"  Page {page_num}/{total_pages}: {cache_status}", end=" | ")
 
-        # Extract catalog data via Google Vision OCR
+        # Extract catalog data via Google Vision OCR on both boxes
         print("OCR...", end=" ")
-        raw_data = ocr.catalog_title_block(title_img)
+        raw_a = ocr.extract_full_text(title_imgs["box_a"])
+        raw_b = ocr.extract_full_text(title_imgs["box_b"])
+
+        # Parse the L-shape fields
+        raw_data = _parse_red_zone(raw_a, raw_b)
 
         if raw_data:
             # Validate and enrich
