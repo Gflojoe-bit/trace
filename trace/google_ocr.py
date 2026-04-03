@@ -173,6 +173,201 @@ class GoogleOCR:
             "detection_count": len(detections),
         }
 
+    # ------------------------------------------------------------------
+    # Parts List — Column-Boundary Extraction
+    # ------------------------------------------------------------------
+    # Only reads text inside 5 defined column zones. Everything else
+    # on the page is ignored — no wasted OCR processing.
+    #
+    # Column boundaries (pixel X-ranges at 200 DPI render):
+    #   1. Quantity            X: 140 – 215
+    #   2. Description         X: 215 – 700
+    #   3. Manufacturer Data   X: 700 – 1360
+    #   4. Schematic Location  X: 1360 – 1720
+    #   5. Crane Location      X: 1720 – 1830
+    #
+    # Data rows live between Y: 360 – 1100 (skips header + footer)
+    # ------------------------------------------------------------------
+
+    # Default column boundaries for Noell crane parts lists at 200 DPI
+    PARTS_COLUMNS = {
+        "quantity":      (150, 210),
+        "description":   (220, 700),
+        "mfg_data":      (700, 1320),
+        "symbol":        (1360, 1470),
+        "sheet_ref":     (1580, 1700),
+        "crane_loc":     (1730, 1820),
+    }
+    PARTS_ROW_Y_MIN = 360
+    PARTS_ROW_Y_MAX = 1450
+    PARTS_ROW_TOLERANCE = 40  # Y pixels to group into same row
+
+    def extract_parts_list(self, image_path: str, columns: Dict = None) -> Optional[Dict]:
+        """
+        Extract parts list table using column-boundary approach.
+
+        1. OCR the full page to get text + (x,y) positions
+        2. Filter detections to only those inside the 5 column zones
+        3. Group by Y-position into rows
+        4. Build structured parts records
+
+        Args:
+            image_path: Path to the rendered parts list page image
+            columns: Optional override for column X-boundaries
+
+        Returns:
+            Dict with 'parts' list and 'lookup' table, or None on error
+        """
+        raw = self.extract_text_with_positions(image_path)
+        if raw is None:
+            return None
+
+        cols = columns or self.PARTS_COLUMNS
+        y_min = self.PARTS_ROW_Y_MIN
+        y_max = self.PARTS_ROW_Y_MAX
+
+        # Step 1: Assign each detection to a column (or discard it)
+        column_detections = {col: [] for col in cols}
+
+        for d in raw["detections"]:
+            cx = d["x"] + d["width"] // 2  # center X of detection
+            cy = d["y"] + d["height"] // 2  # center Y
+
+            # Skip if outside data row Y-range
+            if cy < y_min or cy > y_max:
+                continue
+
+            # Assign to column based on center X
+            for col_name, (x_start, x_end) in cols.items():
+                if x_start <= cx <= x_end:
+                    column_detections[col_name].append(d)
+                    break
+
+        # Step 2: Find row Y-positions from the sheet_ref column
+        # (most reliable — every valid row has a sheet reference)
+        row_ys = []
+        for d in sorted(column_detections["sheet_ref"], key=lambda x: x["y"]):
+            cy = d["y"]
+            # Check if this Y is close to an existing row
+            merged = False
+            for i, ry in enumerate(row_ys):
+                if abs(cy - ry) <= self.PARTS_ROW_TOLERANCE:
+                    merged = True
+                    break
+            if not merged:
+                row_ys.append(cy)
+
+        # Step 3: For each row Y, collect text from all columns
+        parts = []
+        seen = set()
+
+        for row_y in row_ys:
+            row_data = {}
+            for col_name in cols:
+                # Get all detections in this column near this row Y
+                words = []
+                for d in column_detections[col_name]:
+                    if abs(d["y"] - row_y) <= self.PARTS_ROW_TOLERANCE:
+                        words.append(d)
+                # Sort left-to-right, join text
+                words.sort(key=lambda w: w["x"])
+                row_data[col_name] = " ".join(w["text"] for w in words)
+
+            # Step 4: Parse the row fields from separate columns
+            qty_text = row_data.get("quantity", "").strip()
+            desc_text = row_data.get("description", "").strip()
+            mfg_text = row_data.get("mfg_data", "").strip()
+            sym_text = row_data.get("symbol", "").strip()
+            ref_text = row_data.get("sheet_ref", "").strip()
+            crane_text = row_data.get("crane_loc", "").strip()
+
+            # Extract symbol (e.g., "-CB1", "☑CB1", "SCB1", "FB1" -> "-CB1")
+            symbol = ""
+            sym_match = re.search(r'[-☑S]?([A-Z]{1,5}\d{0,3})\b', sym_text)
+            if sym_match:
+                symbol = f"-{sym_match.group(1)}"
+
+            # Extract sheet reference (e.g., "= 10 / 102.2" -> "=10/102.2")
+            sheet_ref = ""
+            sheet_match = re.search(r'=?\s*(\d{1,2})\s*/\s*(\d{2,3}\.\d)', ref_text)
+            if sheet_match:
+                sheet_ref = f"={sheet_match.group(1)}/{sheet_match.group(2)}"
+
+            # Extract location (e.g., "+ HVC1" -> "+HVC1")
+            location = ""
+            loc_match = re.search(r'\+?\s*([A-Z]{2,5}\d?)\b', crane_text)
+            if loc_match:
+                location = f"+{loc_match.group(1)}"
+
+            # Quantity
+            qty_match = re.search(r'(\d+)', qty_text)
+            quantity = qty_match.group(1) if qty_match else ""
+
+            # Split mfg_data into part_number and manufacturer
+            # Part numbers come first (alphanumeric with dashes)
+            # Manufacturer names come after (text-only)
+            part_number = ""
+            manufacturer = ""
+            if mfg_text:
+                # Try to find known manufacturer names
+                known_mfgs = [
+                    'Industrial Power Sys', 'Powercon', 'Ferraz', 'Siemens',
+                    'Magnetic Technologie', 'ABB', 'Schneider', 'Eaton',
+                ]
+                for mfg in known_mfgs:
+                    if mfg.lower() in mfg_text.lower():
+                        manufacturer = mfg
+                        # Everything before the manufacturer name is the part number
+                        idx = mfg_text.lower().index(mfg.lower())
+                        part_number = mfg_text[:idx].strip().rstrip('.')
+                        break
+                if not manufacturer:
+                    part_number = mfg_text
+
+            # Skip rows with no symbol and no sheet reference
+            if not symbol and not sheet_ref:
+                continue
+
+            # Deduplicate
+            key = (symbol, sheet_ref)
+            if key in seen:
+                continue
+            seen.add(key)
+
+            parts.append({
+                "quantity": quantity,
+                "description": desc_text,
+                "part_number": part_number,
+                "manufacturer": manufacturer,
+                "symbol": symbol,
+                "sheet_reference": sheet_ref,
+                "location": location,
+            })
+
+        # Build lookup: sheet_ref -> list of symbols
+        lookup = {}
+        for p in parts:
+            ref = p["sheet_reference"]
+            if ref and ref not in lookup:
+                lookup[ref] = []
+            if ref and p["symbol"] and p["symbol"] not in lookup[ref]:
+                lookup[ref].append(p["symbol"])
+
+        return {
+            "parts": parts,
+            "parts_count": len(parts),
+            "lookup": lookup,
+            "columns_used": {k: list(v) for k, v in cols.items()},
+        }
+
+    def get_parts_column_boundaries(self) -> Dict:
+        """Return the current column boundaries for visualization"""
+        return {
+            "columns": self.PARTS_COLUMNS,
+            "y_min": self.PARTS_ROW_Y_MIN,
+            "y_max": self.PARTS_ROW_Y_MAX,
+        }
+
     def catalog_title_block(self, image_path: str) -> Optional[Dict[str, str]]:
         """
         Extract structured catalog data from a title block image.
