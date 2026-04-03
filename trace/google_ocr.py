@@ -9,9 +9,11 @@ import re
 import json
 import base64
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 import requests
+import numpy as np
+from PIL import Image
 
 
 # Google Vision API endpoint
@@ -190,17 +192,166 @@ class GoogleOCR:
     # ------------------------------------------------------------------
 
     # Default column boundaries for Noell crane parts lists at 200 DPI
+    # Snapped to detected table grid lines for accuracy
     PARTS_COLUMNS = {
-        "quantity":      (150, 210),
-        "description":   (220, 700),
-        "mfg_data":      (700, 1320),
-        "symbol":        (1360, 1470),
-        "sheet_ref":     (1580, 1700),
-        "crane_loc":     (1730, 1820),
+        "quantity":      (165, 230),
+        "description":   (230, 705),
+        "mfg_data":      (705, 1335),
+        "symbol":        (1395, 1555),
+        "sheet_ref":     (1555, 1730),
+        "crane_loc":     (1730, 1825),
     }
     PARTS_ROW_Y_MIN = 360
     PARTS_ROW_Y_MAX = 1450
     PARTS_ROW_TOLERANCE = 40  # Y pixels to group into same row
+
+    def detect_table_grid(self, image_path: str) -> Optional[Dict]:
+        """
+        Auto-detect vertical table grid lines from a parts list page image.
+        Works on scanned paper copies where grid positions shift between pages.
+
+        Strategy:
+        1. Sample multiple horizontal slices through the data area
+        2. Find dark vertical runs (table border lines)
+        3. Cluster X-positions that appear consistently across slices
+        4. Map the 9 expected grid lines to the 6 column boundaries
+
+        Expected Noell parts list grid (left to right):
+          Line 0: left edge of quantity
+          Line 1: quantity | description border
+          Line 2: description | mfg data border
+          Line 3: mfg data | item number border (gap column)
+          Line 4: item number | symbol border
+          Line 5: symbol | sheet ref border
+          Line 6: sheet ref | crane loc border
+          Line 7: crane loc | general remarks border
+          Line 8: right edge (optional)
+
+        Args:
+            image_path: Path to the rendered parts list page image
+
+        Returns:
+            Dict with column boundaries, or None if detection fails
+        """
+        img = Image.open(image_path)
+        arr = np.array(img)
+        height, width = arr.shape[:2]
+
+        # Sample Y positions through the data area
+        y_samples = list(range(400, min(1400, height - 50), 50))
+
+        all_line_xs = []
+
+        for y in y_samples:
+            row = arr[y, :, :]
+            # Dark pixels: all RGB channels < 80
+            dark = np.all(row < 80, axis=1)
+
+            # Find runs of dark pixels (vertical grid lines appear as dark columns)
+            in_dark = False
+            start = 0
+            for x in range(width):
+                if dark[x] and not in_dark:
+                    start = x
+                    in_dark = True
+                elif not dark[x] and in_dark:
+                    mid = (start + x) // 2
+                    run_width = x - start
+                    # Table grid lines are thin (1-5px), skip thick dark regions
+                    if run_width <= 8:
+                        all_line_xs.append(mid)
+                    in_dark = False
+
+        if not all_line_xs:
+            return None
+
+        # Cluster X positions: round to nearest 10px, count occurrences
+        from collections import Counter
+        rounded = [round(x / 10) * 10 for x in all_line_xs]
+        counts = Counter(rounded)
+
+        # Keep lines that appear in at least 40% of sampled rows
+        min_count = len(y_samples) * 0.4
+        consistent = sorted([x for x, c in counts.items() if c >= min_count])
+
+        if len(consistent) < 6:
+            # Not enough grid lines found, fall back to defaults
+            return None
+
+        # Map grid lines to columns
+        # The Noell parts list has these approximate X-ratio positions:
+        #   ~7%, ~10%, ~30%, ~57%, ~60%, ~67%, ~74%, ~78%, ~91%
+        # We need to identify which lines correspond to which column borders
+
+        # Strategy: find lines closest to expected proportional positions
+        expected_ratios = [0.07, 0.10, 0.30, 0.57, 0.60, 0.67, 0.74, 0.78]
+        expected_xs = [int(r * width) for r in expected_ratios]
+
+        # Match each expected position to nearest detected line
+        matched = []
+        for ex in expected_xs:
+            best = min(consistent, key=lambda x: abs(x - ex))
+            # Only accept if within 50px of expected
+            if abs(best - ex) < 50:
+                matched.append(best)
+            else:
+                matched.append(ex)  # Fall back to expected
+
+        # Build column boundaries from matched grid lines
+        # matched[0] = left edge quantity
+        # matched[1] = quantity | description
+        # matched[2] = description | mfg data
+        # matched[3] = mfg data end (item # column we skip)
+        # matched[4] = symbol start
+        # matched[5] = symbol | sheet ref
+        # matched[6] = sheet ref | crane loc
+        # matched[7] = crane loc end
+
+        columns = {
+            "quantity":      (matched[0], matched[1]),
+            "description":   (matched[1], matched[2]),
+            "mfg_data":      (matched[2], matched[3]),
+            "symbol":        (matched[4], matched[5]),
+            "sheet_ref":     (matched[5], matched[6]),
+            "crane_loc":     (matched[6], matched[7]),
+        }
+
+        # Also detect horizontal grid boundaries (top/bottom of data area)
+        # Sample a vertical slice through the middle
+        x_mid = width // 2
+        col_slice = arr[:, x_mid, :]
+        dark_v = np.all(col_slice < 80, axis=1)
+
+        h_lines = []
+        in_dark = False
+        for y in range(height):
+            if dark_v[y] and not in_dark:
+                start = y
+                in_dark = True
+            elif not dark_v[y] and in_dark:
+                mid = (start + y) // 2
+                run_h = y - start
+                if run_h <= 8:
+                    h_lines.append(mid)
+                in_dark = False
+
+        # Find the header line (around Y=350-400) and footer line (around Y=1400-1500)
+        y_min = self.PARTS_ROW_Y_MIN
+        y_max = self.PARTS_ROW_Y_MAX
+        for hl in h_lines:
+            if 300 < hl < 420:
+                y_min = hl + 5  # Just below the header line
+            if 1350 < hl < 1500:
+                y_max = hl - 5  # Just above the footer line
+
+        return {
+            "columns": columns,
+            "y_min": y_min,
+            "y_max": y_max,
+            "grid_lines_x": matched,
+            "grid_lines_y": [y_min, y_max],
+            "image_size": (width, height),
+        }
 
     def extract_parts_list(self, image_path: str, columns: Dict = None) -> Optional[Dict]:
         """
@@ -222,9 +373,22 @@ class GoogleOCR:
         if raw is None:
             return None
 
-        cols = columns or self.PARTS_COLUMNS
-        y_min = self.PARTS_ROW_Y_MIN
-        y_max = self.PARTS_ROW_Y_MAX
+        # Auto-detect grid lines if no columns provided
+        if columns is None:
+            grid = self.detect_table_grid(image_path)
+            if grid:
+                cols = grid["columns"]
+                y_min = grid["y_min"]
+                y_max = grid["y_max"]
+            else:
+                # Fall back to defaults
+                cols = self.PARTS_COLUMNS
+                y_min = self.PARTS_ROW_Y_MIN
+                y_max = self.PARTS_ROW_Y_MAX
+        else:
+            cols = columns
+            y_min = self.PARTS_ROW_Y_MIN
+            y_max = self.PARTS_ROW_Y_MAX
 
         # Step 1: Assign each detection to a column (or discard it)
         column_detections = {col: [] for col in cols}
