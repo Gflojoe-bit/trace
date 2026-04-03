@@ -1,0 +1,40 @@
+{
+  "schematic_boundary": {
+    "x": 135,
+    "y": 166,
+    "x_end": 2208,
+    "y_end": 1503,
+    "width": 2073,
+    "height": 1337
+  },
+  "title_block_boundary": {
+    "box_a": {
+      "label": "section_and_location",
+      "x": 1962,
+      "y": 1504,
+      "x_end": 2207,
+      "y_end": 1551,
+      "fields": [
+        "section",
+        "location"
+      ]
+    },
+    "box_b": {
+      "label": "sheet_number",
+      "x": 2114,
+      "y": 1551,
+      "x_end": 2207,
+      "y_end": 1595,
+      "fields": [
+        "sheet_number",
+        "total_sheets"
+      ]
+    }
+  },
+  "source": "Matched to Search Area.pdf annotation - L-shape v6",
+  "render_dpi": 200,
+  "page_size_px": {
+    "width": 2339,
+    "height": 1653
+  }
+}
