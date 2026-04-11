@@ -45,13 +45,18 @@ from typing import List, Dict, Tuple, Set
 
 CIRCLE_DIAMETER = 26
 CIRCLE_RADIUS = CIRCLE_DIAMETER // 2  # 13px
-TIP_LENGTH = 5  # 5px beyond circle
-TIP_REACH = CIRCLE_RADIUS + TIP_LENGTH  # 18px total from center
+TIP_LENGTH = 7  # 7px beyond circle
+TIP_REACH = CIRCLE_RADIUS + TIP_LENGTH  # 20px total from center
 
 DOT_DIAMETER = 20
 DOT_RADIUS = DOT_DIAMETER // 2  # 10px
 DOT_FILL_THRESHOLD = 0.97  # 97% dark in dot circle = dot junction
 DEAD_END_MAX_PX = 100  # perp paths that dead-end within 100px = boundary, discard
+
+# Diagonal (switch blade) detection
+# fwd dead 10+ consecutive steps, drift 3+ px, arms silent → diagonal stop
+DIAG_DEAD_STEPS = 10
+DIAG_DRIFT_MIN = 3
 
 # Direction vectors
 DIR_DX = {'up': 0, 'down': 0, 'left': -1, 'right': 1}
