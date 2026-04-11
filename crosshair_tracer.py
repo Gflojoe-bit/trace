@@ -51,6 +51,7 @@ TIP_REACH = CIRCLE_RADIUS + TIP_LENGTH  # 20px total from center
 DOT_DIAMETER = 20
 DOT_RADIUS = DOT_DIAMETER // 2  # 10px
 DOT_FILL_THRESHOLD = 0.97  # 97% dark in dot circle = dot junction
+DOT_QUADRANT_MIN = 0.60  # min quadrant fill on 26px circle to confirm real dot
 DEAD_END_MAX_PX = 100  # perp paths that dead-end within 100px = boundary, discard
 
 # Diagonal (switch blade) detection
@@ -105,6 +106,22 @@ class Crosshair:
                     self.dot_mask[y, x] = True
         self.dot_pixel_count = int(np.sum(self.dot_mask))
 
+        # Build quadrant masks on the 26px circle (for real dot vs line crossing)
+        # 4 corner quadrants excluding the cross axes (±3px from center)
+        self.quad_masks = {}
+        for qname, (xsign, ysign) in [('TL',(-1,-1)),('TR',(1,-1)),('BL',(-1,1)),('BR',(1,1))]:
+            qmask = np.zeros((d, d), dtype=bool)
+            for y in range(d):
+                for x in range(d):
+                    if (x - c) ** 2 + (y - c) ** 2 <= CIRCLE_RADIUS ** 2:
+                        dx = x - c
+                        dy = y - c
+                        if abs(dx) <= 3 or abs(dy) <= 3:
+                            continue  # skip cross axes
+                        if dx * xsign > 0 and dy * ysign > 0:
+                            qmask[y, x] = True
+            self.quad_masks[qname] = qmask
+
     def circle_fill(self, binary, cx, cy):
         """What fraction of the circle is dark pixels? Returns 0.0-1.0."""
         H, W = binary.shape
@@ -155,8 +172,39 @@ class Crosshair:
         total = int(np.sum(mask_slice))
         return dark / total if total > 0 else 0.0
 
+    def is_real_dot(self, binary, cx, cy):
+        """Check if a dot (20px triggered) is a real filled dot vs a line crossing.
+        Uses 26px circle quadrant fill — real dot has all quadrants >= 60%,
+        line crossing has empty corners (min quadrant < 60%).
+        Returns True if real dot."""
+        H, W = binary.shape
+        r = CIRCLE_RADIUS
+        d = r * 2 + 1
+
+        iy0, iy1 = max(0, cy - r), min(H, cy + r + 1)
+        ix0, ix1 = max(0, cx - r), min(W, cx + r + 1)
+        my0 = iy0 - (cy - r)
+        mx0 = ix0 - (cx - r)
+        my1 = my0 + (iy1 - iy0)
+        mx1 = mx0 + (ix1 - ix0)
+
+        if iy0 >= iy1 or ix0 >= ix1:
+            return False
+
+        region = binary[iy0:iy1, ix0:ix1]
+
+        for qname, qmask in self.quad_masks.items():
+            qslice = qmask[my0:my1, mx0:mx1]
+            total = int(np.sum(qslice))
+            if total == 0:
+                continue
+            dark = int(np.sum((region > 0) & qslice))
+            if dark / total < DOT_QUADRANT_MIN:
+                return False  # empty corner = line crossing
+        return True
+
     def tip(self, binary, cx, cy, direction):
-        """Sample the 5px arm extending from circle edge in given direction.
+        """Sample the 7px arm extending from circle edge in given direction.
         1 pixel wide — thinner than the wire. Returns fill fraction 0.0-1.0."""
         H, W = binary.shape
         r = CIRCLE_RADIUS
