@@ -54,6 +54,9 @@ DOT_FILL_THRESHOLD = 0.97  # 97% dark in dot circle = dot junction
 DOT_QUADRANT_MIN = 0.60  # min quadrant fill on 26px circle to confirm real dot
 DEAD_END_MAX_PX = 100  # perp paths that dead-end within 100px = boundary, discard
 
+# Forward commit: 5 consecutive fwd-dead steps = wire ended, no more recovery
+FWD_COMMIT_STEPS = 5
+
 # Diagonal (switch blade) detection
 # fwd dead 10+ consecutive steps, drift 3+ px, arms silent → diagonal stop
 DIAG_DEAD_STEPS = 10
