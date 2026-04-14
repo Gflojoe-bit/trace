@@ -381,6 +381,8 @@ def draw_trace(img, paths, events, branches=None, color=(255, 100, 0)):
 
     for ev in events:
         t = ev['type']
+        if 'x' not in ev or 'y' not in ev:
+            continue
         pos = (ev['x'], ev['y'])
         if t == 'dot':
             cv2.circle(vis, pos, DOT_RADIUS, (0, 0, 255), 3)
