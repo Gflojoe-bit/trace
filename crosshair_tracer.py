@@ -51,7 +51,7 @@ TIP_REACH = CIRCLE_RADIUS + TIP_LENGTH  # 20px total from center
 DOT_DIAMETER = 20
 DOT_RADIUS = DOT_DIAMETER // 2  # 10px
 DOT_FILL_THRESHOLD = 0.97  # 97% dark in dot circle = dot junction
-DOT_QUADRANT_MIN = 0.60  # min quadrant fill on 26px circle to confirm real dot
+DOT_QUADRANT_MIN = 0.25  # min quadrant fill on 26px circle — large dots 73%, small dots 34%, crossings 0%
 DEAD_END_MAX_PX = 100  # perp paths that dead-end within 100px = boundary, discard
 
 # Forward commit: 5 consecutive fwd-dead steps = wire ended, no more recovery
