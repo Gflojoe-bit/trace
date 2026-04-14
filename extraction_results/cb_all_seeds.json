@@ -1,0 +1,609 @@
+[
+  {
+    "name": "L1_top",
+    "seed": [
+      2729,
+      856
+    ],
+    "dir": "up",
+    "segments": [
+      {
+        "start": [
+          2729,
+          856
+        ],
+        "end": [
+          2730,
+          627
+        ],
+        "points": 231
+      },
+      {
+        "start": [
+          2729,
+          640
+        ],
+        "end": [
+          910,
+          640
+        ],
+        "points": 1820
+      },
+      {
+        "start": [
+          923,
+          641
+        ],
+        "end": [
+          923,
+          2676
+        ],
+        "points": 2036
+      }
+    ],
+    "events": [
+      {
+        "type": "corner",
+        "x": 2730,
+        "y": 627,
+        "turn": "left",
+        "step": 229
+      },
+      {
+        "type": "corner",
+        "x": 910,
+        "y": 640,
+        "turn": "down",
+        "step": 2048
+      },
+      {
+        "type": "dot",
+        "x": 923,
+        "y": 1919,
+        "step": 3326
+      },
+      {
+        "type": "branch",
+        "dir": "left",
+        "step": 3326
+      },
+      {
+        "type": "branch",
+        "dir": "right",
+        "step": 3326
+      },
+      {
+        "type": "label",
+        "x": 923,
+        "y": 2410,
+        "len": 7,
+        "step": 3824
+      },
+      {
+        "type": "T_terminate",
+        "x": 923,
+        "y": 2676,
+        "step": 4083
+      }
+    ],
+    "branches": [
+      {
+        "x": 912,
+        "y": 1920,
+        "dir": "left",
+        "label": "L1_top->left"
+      },
+      {
+        "x": 934,
+        "y": 1917,
+        "dir": "right",
+        "label": "L1_top->right"
+      }
+    ]
+  },
+  {
+    "name": "L1_bot",
+    "seed": [
+      2729,
+      945
+    ],
+    "dir": "down",
+    "segments": [
+      {
+        "start": [
+          2729,
+          945
+        ],
+        "end": [
+          2730,
+          3371
+        ],
+        "points": 2428
+      }
+    ],
+    "events": [
+      {
+        "type": "dot",
+        "x": 2730,
+        "y": 1096,
+        "step": 151
+      },
+      {
+        "type": "branch",
+        "dir": "right",
+        "step": 153
+      },
+      {
+        "type": "label",
+        "x": 2730,
+        "y": 1105,
+        "len": 7,
+        "step": 167
+      },
+      {
+        "type": "dot",
+        "x": 2730,
+        "y": 1919,
+        "step": 974
+      },
+      {
+        "type": "branch",
+        "dir": "left",
+        "step": 974
+      },
+      {
+        "type": "branch",
+        "dir": "right",
+        "step": 974
+      },
+      {
+        "type": "T_terminate",
+        "x": 2730,
+        "y": 3371,
+        "step": 2426
+      }
+    ],
+    "branches": [
+      {
+        "x": 2741,
+        "y": 1100,
+        "dir": "right",
+        "label": "L1_bot->right"
+      },
+      {
+        "x": 2719,
+        "y": 1920,
+        "dir": "left",
+        "label": "L1_bot->left"
+      },
+      {
+        "x": 2741,
+        "y": 1917,
+        "dir": "right",
+        "label": "L1_bot->right"
+      }
+    ]
+  },
+  {
+    "name": "L2_top",
+    "seed": [
+      2794,
+      856
+    ],
+    "dir": "up",
+    "segments": [
+      {
+        "start": [
+          2794,
+          856
+        ],
+        "end": [
+          2794,
+          693
+        ],
+        "points": 165
+      },
+      {
+        "start": [
+          2793,
+          706
+        ],
+        "end": [
+          1042,
+          706
+        ],
+        "points": 1752
+      },
+      {
+        "start": [
+          1054,
+          707
+        ],
+        "end": [
+          1054,
+          2675
+        ],
+        "points": 1969
+      }
+    ],
+    "events": [
+      {
+        "type": "corner",
+        "x": 2794,
+        "y": 693,
+        "turn": "left",
+        "step": 163
+      },
+      {
+        "type": "corner",
+        "x": 1042,
+        "y": 706,
+        "turn": "down",
+        "step": 1914
+      },
+      {
+        "type": "dot",
+        "x": 1054,
+        "y": 1919,
+        "step": 3126
+      },
+      {
+        "type": "branch",
+        "dir": "left",
+        "step": 3126
+      },
+      {
+        "type": "branch",
+        "dir": "right",
+        "step": 3126
+      },
+      {
+        "type": "T_terminate",
+        "x": 1054,
+        "y": 2675,
+        "step": 3882
+      }
+    ],
+    "branches": [
+      {
+        "x": 1043,
+        "y": 1920,
+        "dir": "left",
+        "label": "L2_top->left"
+      },
+      {
+        "x": 1065,
+        "y": 1917,
+        "dir": "right",
+        "label": "L2_top->right"
+      }
+    ]
+  },
+  {
+    "name": "L2_bot",
+    "seed": [
+      2794,
+      945
+    ],
+    "dir": "down",
+    "segments": [
+      {
+        "start": [
+          2794,
+          945
+        ],
+        "end": [
+          2794,
+          1901
+        ],
+        "points": 958
+      },
+      {
+        "start": [
+          2795,
+          1888
+        ],
+        "end": [
+          2844,
+          1888
+        ],
+        "points": 50
+      }
+    ],
+    "events": [
+      {
+        "type": "dot",
+        "x": 2794,
+        "y": 1031,
+        "step": 86
+      },
+      {
+        "type": "branch",
+        "dir": "right",
+        "step": 88
+      },
+      {
+        "type": "label",
+        "x": 2794,
+        "y": 1040,
+        "len": 7,
+        "step": 102
+      },
+      {
+        "type": "corner",
+        "x": 2794,
+        "y": 1901,
+        "turn": "right",
+        "step": 956
+      },
+      {
+        "type": "blade",
+        "x": 2844,
+        "y": 1888,
+        "drift": 5,
+        "elapsed": 15,
+        "step": 1005
+      }
+    ],
+    "branches": [
+      {
+        "x": 2805,
+        "y": 1035,
+        "dir": "right",
+        "label": "L2_bot->right"
+      }
+    ]
+  },
+  {
+    "name": "L3_top",
+    "seed": [
+      2861,
+      856
+    ],
+    "dir": "up",
+    "segments": [
+      {
+        "start": [
+          2861,
+          856
+        ],
+        "end": [
+          2861,
+          758
+        ],
+        "points": 100
+      },
+      {
+        "start": [
+          2860,
+          771
+        ],
+        "end": [
+          1174,
+          771
+        ],
+        "points": 1687
+      },
+      {
+        "start": [
+          1186,
+          772
+        ],
+        "end": [
+          1186,
+          2665
+        ],
+        "points": 1894
+      },
+      {
+        "start": [
+          1182,
+          2650
+        ],
+        "end": [
+          1162,
+          2650
+        ],
+        "points": 21
+      },
+      {
+        "start": [
+          1176,
+          2651
+        ],
+        "end": [
+          1176,
+          3641
+        ],
+        "points": 991
+      }
+    ],
+    "events": [
+      {
+        "type": "corner",
+        "x": 2861,
+        "y": 758,
+        "turn": "left",
+        "step": 98
+      },
+      {
+        "type": "corner",
+        "x": 1174,
+        "y": 771,
+        "turn": "down",
+        "step": 1784
+      },
+      {
+        "type": "dot",
+        "x": 1186,
+        "y": 1919,
+        "step": 2931
+      },
+      {
+        "type": "branch",
+        "dir": "left",
+        "step": 2931
+      },
+      {
+        "type": "branch",
+        "dir": "right",
+        "step": 2931
+      },
+      {
+        "type": "corner",
+        "x": 1186,
+        "y": 2665,
+        "turn": "left",
+        "step": 3677
+      },
+      {
+        "type": "corner",
+        "x": 1162,
+        "y": 2650,
+        "turn": "down",
+        "step": 3697
+      },
+      {
+        "type": "T_terminate",
+        "x": 1176,
+        "y": 3641,
+        "step": 4687
+      }
+    ],
+    "branches": [
+      {
+        "x": 1175,
+        "y": 1920,
+        "dir": "left",
+        "label": "L3_top->left"
+      },
+      {
+        "x": 1197,
+        "y": 1917,
+        "dir": "right",
+        "label": "L3_top->right"
+      }
+    ]
+  },
+  {
+    "name": "L3_bot",
+    "seed": [
+      2861,
+      945
+    ],
+    "dir": "down",
+    "segments": [
+      {
+        "start": [
+          2861,
+          945
+        ],
+        "end": [
+          2861,
+          1868
+        ],
+        "points": 925
+      },
+      {
+        "start": [
+          2862,
+          1855
+        ],
+        "end": [
+          3004,
+          1855
+        ],
+        "points": 143
+      },
+      {
+        "start": [
+          2991,
+          1856
+        ],
+        "end": [
+          2991,
+          3352
+        ],
+        "points": 1497
+      }
+    ],
+    "events": [
+      {
+        "type": "dot",
+        "x": 2861,
+        "y": 965,
+        "step": 20
+      },
+      {
+        "type": "branch",
+        "dir": "right",
+        "step": 21
+      },
+      {
+        "type": "label",
+        "x": 2861,
+        "y": 973,
+        "len": 7,
+        "step": 35
+      },
+      {
+        "type": "corner",
+        "x": 2861,
+        "y": 1868,
+        "turn": "right",
+        "step": 923
+      },
+      {
+        "type": "corner",
+        "x": 3004,
+        "y": 1855,
+        "turn": "down",
+        "step": 1065
+      },
+      {
+        "type": "dot",
+        "x": 2991,
+        "y": 1919,
+        "step": 1128
+      },
+      {
+        "type": "branch",
+        "dir": "left",
+        "step": 1128
+      },
+      {
+        "type": "branch",
+        "dir": "right",
+        "step": 1128
+      },
+      {
+        "type": "blade",
+        "x": 2991,
+        "y": 3352,
+        "drift": 9,
+        "elapsed": 31,
+        "step": 2561
+      }
+    ],
+    "branches": [
+      {
+        "x": 2872,
+        "y": 968,
+        "dir": "right",
+        "label": "L3_bot->right"
+      },
+      {
+        "x": 2980,
+        "y": 1920,
+        "dir": "left",
+        "label": "L3_bot->left"
+      },
+      {
+        "x": 3002,
+        "y": 1917,
+        "dir": "right",
+        "label": "L3_bot->right"
+      }
+    ]
+  }
+]
