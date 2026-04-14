@@ -340,33 +340,41 @@ def probe_path(binary, sx, sy, direction, max_dist=DEAD_END_MAX_PX, scan=5):
                     total += step
                     break
 
-        if not advanced and gap > max_gap:
-            # Try turning — path can turn before 100px
-            turned = False
-            for turn_dir in PERPS[cur_dir]:
-                tdx, tdy = DIR_DX[turn_dir], DIR_DY[turn_dir]
-                for d in range(3, 30):
-                    tnx = x + tdx * d
-                    tny = y + tdy * d
-                    if not (0 <= tnx < W and 0 <= tny < H):
+        if not advanced:
+            # For loop ran out without breaking — either gap exceeded or
+            # range was too short to ever exceed gap. Either way we're
+            # not advancing, so we need to either turn or give up.
+            if gap > max_gap:
+                # Try turning — path can turn before 100px
+                turned = False
+                for turn_dir in PERPS[cur_dir]:
+                    tdx, tdy = DIR_DX[turn_dir], DIR_DY[turn_dir]
+                    for d in range(3, 30):
+                        tnx = x + tdx * d
+                        tny = y + tdy * d
+                        if not (0 <= tnx < W and 0 <= tny < H):
+                            break
+                        if tdy != 0:
+                            lo, hi = max(0, tnx - scan), min(W, tnx + scan + 1)
+                            dark = np.any(binary[tny, lo:hi] > 0)
+                        else:
+                            lo, hi = max(0, tny - scan), min(H, tny + scan + 1)
+                            dark = np.any(binary[lo:hi, tnx] > 0)
+                        if dark:
+                            x, y = tnx, tny
+                            total += d
+                            cur_dir = turn_dir
+                            turned = True
+                            break
+                    if turned:
                         break
-                    if tdy != 0:
-                        lo, hi = max(0, tnx - scan), min(W, tnx + scan + 1)
-                        dark = np.any(binary[tny, lo:hi] > 0)
-                    else:
-                        lo, hi = max(0, tny - scan), min(H, tny + scan + 1)
-                        dark = np.any(binary[lo:hi, tnx] > 0)
-                    if dark:
-                        x, y = tnx, tny
-                        total += d
-                        cur_dir = turn_dir
-                        turned = True
-                        break
-                if turned:
-                    break
 
-            if not turned:
-                # True dead end
+                if not turned:
+                    # True dead end
+                    return (False, total)
+            else:
+                # Range exhausted without exceeding max_gap and without
+                # advancing. Force-terminate to avoid infinite loop.
                 return (False, total)
 
     return (True, total)
