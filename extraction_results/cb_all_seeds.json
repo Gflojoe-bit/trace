@@ -13,86 +13,95 @@
           856
         ],
         "end": [
-          2730,
-          627
-        ],
-        "points": 231
-      },
-      {
-        "start": [
           2729,
+          637
+        ],
+        "points": 221
+      },
+      {
+        "start": [
+          2726,
           640
         ],
         "end": [
-          910,
+          920,
           640
         ],
-        "points": 1820
+        "points": 1807
       },
       {
         "start": [
           923,
-          641
+          643
         ],
         "end": [
           923,
-          2676
+          2641
         ],
-        "points": 2036
+        "points": 1999
       }
     ],
     "events": [
       {
         "type": "corner",
-        "x": 2730,
-        "y": 627,
+        "x": 2729,
+        "y": 637,
         "turn": "left",
-        "step": 229
+        "step": 219
       },
       {
         "type": "corner",
-        "x": 910,
+        "x": 920,
         "y": 640,
         "turn": "down",
-        "step": 2048
+        "step": 2025
       },
       {
         "type": "dot",
         "x": 923,
         "y": 1919,
-        "step": 3326
+        "step": 3301
       },
       {
-        "type": "branch",
+        "type": "branch_discarded",
         "dir": "left",
-        "step": 3326
+        "reason": "stub/dashed 97px",
+        "step": 3301
       },
       {
         "type": "branch",
         "dir": "right",
-        "step": 3326
+        "step": 3301
+      },
+      {
+        "type": "fuse_enter",
+        "x": 923,
+        "y": 2495,
+        "step": 3877
+      },
+      {
+        "type": "fuse_exit",
+        "x": 923,
+        "y": 2568,
+        "step": 3950
       },
       {
         "type": "label",
         "x": 923,
-        "y": 2410,
-        "len": 7,
-        "step": 3824
+        "y": 2625,
+        "len": 10,
+        "step": 4017
       },
       {
-        "type": "T_terminate",
+        "type": "blade",
         "x": 923,
-        "y": 2676,
-        "step": 4083
+        "y": 2641,
+        "drift": 3,
+        "elapsed": 6,
+        "step": 4023
       }
     ],
     "branches": [
-      {
-        "x": 912,
-        "y": 1920,
-        "dir": "left",
-        "label": "L1_top->left"
-      },
       {
         "x": 934,
         "y": 1917,
@@ -115,16 +124,16 @@
           945
         ],
         "end": [
-          2730,
-          3371
+          2729,
+          3336
         ],
-        "points": 2428
+        "points": 2393
       }
     ],
     "events": [
       {
         "type": "dot",
-        "x": 2730,
+        "x": 2729,
         "y": 1096,
         "step": 151
       },
@@ -135,20 +144,49 @@
       },
       {
         "type": "label",
-        "x": 2730,
+        "x": 2729,
         "y": 1105,
         "len": 7,
         "step": 167
       },
       {
+        "type": "label",
+        "x": 2729,
+        "y": 1565,
+        "len": 4,
+        "step": 624
+      },
+      {
+        "type": "label",
+        "x": 2729,
+        "y": 1581,
+        "len": 5,
+        "step": 641
+      },
+      {
+        "type": "label",
+        "x": 2729,
+        "y": 1596,
+        "len": 5,
+        "step": 656
+      },
+      {
+        "type": "label",
+        "x": 2729,
+        "y": 1613,
+        "len": 4,
+        "step": 672
+      },
+      {
         "type": "dot",
-        "x": 2730,
+        "x": 2729,
         "y": 1919,
         "step": 974
       },
       {
-        "type": "branch",
+        "type": "branch_discarded",
         "dir": "left",
+        "reason": "stub/dashed 92px",
         "step": 974
       },
       {
@@ -157,27 +195,21 @@
         "step": 974
       },
       {
-        "type": "T_terminate",
-        "x": 2730,
-        "y": 3371,
-        "step": 2426
+        "type": "dead_end",
+        "x": 2729,
+        "y": 3336,
+        "step": 2391
       }
     ],
     "branches": [
       {
-        "x": 2741,
+        "x": 2740,
         "y": 1100,
         "dir": "right",
         "label": "L1_bot->right"
       },
       {
-        "x": 2719,
-        "y": 1920,
-        "dir": "left",
-        "label": "L1_bot->left"
-      },
-      {
-        "x": 2741,
+        "x": 2740,
         "y": 1917,
         "dir": "right",
         "label": "L1_bot->right"
@@ -199,69 +231,97 @@
         ],
         "end": [
           2794,
-          693
+          703
         ],
-        "points": 165
+        "points": 155
       },
       {
         "start": [
-          2793,
+          2791,
           706
         ],
         "end": [
-          1042,
+          1051,
           706
         ],
-        "points": 1752
+        "points": 1741
       },
       {
         "start": [
           1054,
-          707
+          709
         ],
         "end": [
           1054,
-          2675
+          2642
         ],
-        "points": 1969
+        "points": 1934
       }
     ],
     "events": [
       {
         "type": "corner",
         "x": 2794,
-        "y": 693,
+        "y": 703,
         "turn": "left",
-        "step": 163
+        "step": 153
       },
       {
         "type": "corner",
-        "x": 1042,
+        "x": 1051,
         "y": 706,
         "turn": "down",
-        "step": 1914
+        "step": 1893
       },
       {
         "type": "dot",
         "x": 1054,
         "y": 1919,
-        "step": 3126
+        "step": 3103
       },
       {
         "type": "branch",
         "dir": "left",
-        "step": 3126
+        "step": 3103
       },
       {
         "type": "branch",
         "dir": "right",
-        "step": 3126
+        "step": 3103
       },
       {
-        "type": "T_terminate",
+        "type": "label",
         "x": 1054,
-        "y": 2675,
-        "step": 3882
+        "y": 2283,
+        "len": 4,
+        "step": 3471
+      },
+      {
+        "type": "label",
+        "x": 1054,
+        "y": 2410,
+        "len": 7,
+        "step": 3601
+      },
+      {
+        "type": "fuse_enter",
+        "x": 1054,
+        "y": 2495,
+        "step": 3679
+      },
+      {
+        "type": "fuse_exit",
+        "x": 1054,
+        "y": 2568,
+        "step": 3752
+      },
+      {
+        "type": "blade",
+        "x": 1054,
+        "y": 2642,
+        "drift": 3,
+        "elapsed": 6,
+        "step": 3826
       }
     ],
     "branches": [
@@ -294,20 +354,31 @@
         ],
         "end": [
           2794,
-          1901
+          1891
         ],
-        "points": 958
+        "points": 948
       },
       {
         "start": [
-          2795,
+          2798,
           1888
         ],
         "end": [
-          2844,
+          2864,
           1888
         ],
-        "points": 50
+        "points": 67
+      },
+      {
+        "start": [
+          2861,
+          1891
+        ],
+        "end": [
+          2861,
+          3336
+        ],
+        "points": 1446
       }
     ],
     "events": [
@@ -330,25 +401,86 @@
         "step": 102
       },
       {
-        "type": "corner",
+        "type": "label",
         "x": 2794,
-        "y": 1901,
-        "turn": "right",
-        "step": 956
+        "y": 1370,
+        "len": 3,
+        "step": 428
       },
       {
-        "type": "blade",
-        "x": 2844,
+        "type": "label",
+        "x": 2794,
+        "y": 1384,
+        "len": 5,
+        "step": 444
+      },
+      {
+        "type": "label",
+        "x": 2794,
+        "y": 1399,
+        "len": 5,
+        "step": 459
+      },
+      {
+        "type": "corner",
+        "x": 2794,
+        "y": 1891,
+        "turn": "right",
+        "step": 946
+      },
+      {
+        "type": "corner",
+        "x": 2864,
         "y": 1888,
-        "drift": 5,
-        "elapsed": 15,
-        "step": 1005
+        "turn": "down",
+        "step": 1012
+      },
+      {
+        "type": "dot",
+        "x": 2861,
+        "y": 1919,
+        "step": 1040
+      },
+      {
+        "type": "branch",
+        "dir": "left",
+        "step": 1040
+      },
+      {
+        "type": "branch",
+        "dir": "right",
+        "step": 1040
+      },
+      {
+        "type": "label",
+        "x": 2861,
+        "y": 1923,
+        "len": 6,
+        "step": 1050
+      },
+      {
+        "type": "dead_end",
+        "x": 2861,
+        "y": 3336,
+        "step": 2457
       }
     ],
     "branches": [
       {
         "x": 2805,
         "y": 1035,
+        "dir": "right",
+        "label": "L2_bot->right"
+      },
+      {
+        "x": 2850,
+        "y": 1920,
+        "dir": "left",
+        "label": "L2_bot->left"
+      },
+      {
+        "x": 2872,
+        "y": 1917,
         "dir": "right",
         "label": "L2_bot->right"
       }
@@ -369,114 +501,94 @@
         ],
         "end": [
           2861,
-          758
+          768
         ],
-        "points": 100
+        "points": 90
       },
       {
         "start": [
-          2860,
+          2858,
           771
         ],
         "end": [
-          1174,
+          1183,
           771
         ],
-        "points": 1687
+        "points": 1676
       },
       {
         "start": [
           1186,
-          772
+          774
         ],
         "end": [
           1186,
-          2665
+          2641
         ],
-        "points": 1894
-      },
-      {
-        "start": [
-          1182,
-          2650
-        ],
-        "end": [
-          1162,
-          2650
-        ],
-        "points": 21
-      },
-      {
-        "start": [
-          1176,
-          2651
-        ],
-        "end": [
-          1176,
-          3641
-        ],
-        "points": 991
+        "points": 1868
       }
     ],
     "events": [
       {
         "type": "corner",
         "x": 2861,
-        "y": 758,
+        "y": 768,
         "turn": "left",
-        "step": 98
+        "step": 88
       },
       {
         "type": "corner",
-        "x": 1174,
+        "x": 1183,
         "y": 771,
         "turn": "down",
-        "step": 1784
+        "step": 1763
       },
       {
         "type": "dot",
         "x": 1186,
         "y": 1919,
-        "step": 2931
+        "step": 2908
       },
       {
-        "type": "branch",
+        "type": "branch_discarded",
         "dir": "left",
-        "step": 2931
+        "reason": "stub/dashed 99px",
+        "step": 2908
       },
       {
         "type": "branch",
         "dir": "right",
-        "step": 2931
+        "step": 2908
       },
       {
-        "type": "corner",
+        "type": "fuse_enter",
         "x": 1186,
-        "y": 2665,
-        "turn": "left",
-        "step": 3677
+        "y": 2495,
+        "step": 3484
       },
       {
-        "type": "corner",
-        "x": 1162,
-        "y": 2650,
-        "turn": "down",
-        "step": 3697
+        "type": "fuse_exit",
+        "x": 1186,
+        "y": 2568,
+        "step": 3557
       },
       {
-        "type": "T_terminate",
-        "x": 1176,
-        "y": 3641,
-        "step": 4687
+        "type": "label",
+        "x": 1186,
+        "y": 2625,
+        "len": 10,
+        "step": 3624
+      },
+      {
+        "type": "blade",
+        "x": 1186,
+        "y": 2641,
+        "drift": 3,
+        "elapsed": 6,
+        "step": 3630
       }
     ],
     "branches": [
-      {
-        "x": 1175,
-        "y": 1920,
-        "dir": "left",
-        "label": "L3_top->left"
-      },
       {
         "x": 1197,
         "y": 1917,
@@ -500,31 +612,31 @@
         ],
         "end": [
           2861,
-          1868
+          1858
         ],
-        "points": 925
+        "points": 915
       },
       {
         "start": [
-          2862,
+          2864,
           1855
         ],
         "end": [
-          3004,
+          2994,
           1855
         ],
-        "points": 143
+        "points": 131
       },
       {
         "start": [
           2991,
-          1856
+          1858
         ],
         "end": [
           2991,
-          3352
+          3336
         ],
-        "points": 1497
+        "points": 1479
       }
     ],
     "events": [
@@ -547,42 +659,75 @@
         "step": 35
       },
       {
-        "type": "corner",
+        "type": "label",
         "x": 2861,
-        "y": 1868,
-        "turn": "right",
-        "step": 923
+        "y": 1171,
+        "len": 5,
+        "step": 231
+      },
+      {
+        "type": "label",
+        "x": 2861,
+        "y": 1186,
+        "len": 5,
+        "step": 246
+      },
+      {
+        "type": "label",
+        "x": 2861,
+        "y": 1203,
+        "len": 5,
+        "step": 263
+      },
+      {
+        "type": "label",
+        "x": 2861,
+        "y": 1218,
+        "len": 5,
+        "step": 278
       },
       {
         "type": "corner",
-        "x": 3004,
+        "x": 2861,
+        "y": 1858,
+        "turn": "right",
+        "step": 913
+      },
+      {
+        "type": "corner",
+        "x": 2994,
         "y": 1855,
         "turn": "down",
-        "step": 1065
+        "step": 1043
       },
       {
         "type": "dot",
         "x": 2991,
         "y": 1919,
-        "step": 1128
+        "step": 1104
       },
       {
         "type": "branch",
         "dir": "left",
-        "step": 1128
+        "step": 1104
       },
       {
         "type": "branch",
         "dir": "right",
-        "step": 1128
+        "step": 1104
       },
       {
-        "type": "blade",
+        "type": "label",
         "x": 2991,
-        "y": 3352,
-        "drift": 9,
-        "elapsed": 31,
-        "step": 2561
+        "y": 1923,
+        "len": 6,
+        "step": 1114
+      },
+      {
+        "type": "dead_end",
+        "x": 2991,
+        "y": 3336,
+        "step": 2521
       }
     ],
     "branches": [
