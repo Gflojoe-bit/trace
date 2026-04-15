@@ -636,23 +636,21 @@ def trace_slope(binary, start_x, start_y, direction, ch, label=''):
 
 
 # =============================================================================
-# CB seed template (reused from trace_from_seed)
+# Seed templates — anchored on OCR text positions, defined in templates.py
 # =============================================================================
 
-CB_LABEL_X = 2537
-CB_LABEL_Y = 815
-CB_WIRE_DX = [191, 257, 323]
-CB_TOP_DY = 41
-CB_BOT_DY = 130
+from templates import load_text_anchors, get_all_seeds
 
-CB_SEEDS = {
-    'L1_top': (CB_LABEL_X + 191, CB_LABEL_Y + 41, 'up'),
-    'L1_bot': (CB_LABEL_X + 191, CB_LABEL_Y + 130, 'down'),
-    'L2_top': (CB_LABEL_X + 257, CB_LABEL_Y + 41, 'up'),
-    'L2_bot': (CB_LABEL_X + 257, CB_LABEL_Y + 130, 'down'),
-    'L3_top': (CB_LABEL_X + 323, CB_LABEL_Y + 41, 'up'),
-    'L3_bot': (CB_LABEL_X + 323, CB_LABEL_Y + 130, 'down'),
-}
+
+def resolve_seeds_for_image(image_path):
+    """Look up the OCR CSV next to the image and return all template seeds."""
+    from pathlib import Path
+    img_path = Path(image_path)
+    csv_path = img_path.with_name(img_path.stem + '_text_500dpi.csv')
+    if not csv_path.exists():
+        # Fall back to the standard sheet-101 CSV
+        csv_path = Path('extraction_results/10_sheet_101_text_500dpi.csv')
+    return get_all_seeds(load_text_anchors(str(csv_path)))
 
 
 def draw_trace(img, paths, events, branches=None, color=(255, 100, 0)):
@@ -707,10 +705,11 @@ def main():
     args = ap.parse_args()
 
     if args.seed:
-        if args.seed not in CB_SEEDS:
-            print(f'Unknown seed {args.seed}. Options: {list(CB_SEEDS.keys())}')
+        all_seeds = resolve_seeds_for_image(args.image)
+        if args.seed not in all_seeds:
+            print(f'Unknown seed {args.seed}. Options: {sorted(all_seeds.keys())}')
             return
-        sx, sy, sdir = CB_SEEDS[args.seed]
+        sx, sy, sdir = all_seeds[args.seed]
         label = args.seed
     else:
         sx, sy, sdir = args.x, args.y, args.dir

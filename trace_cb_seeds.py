@@ -18,7 +18,8 @@ import json
 from pathlib import Path
 
 from crosshair_tracer import Crosshair, find_center, ORIENT, DOT_RADIUS
-from trace_from_seed import trace_slope, draw_trace, CB_SEEDS
+from trace_from_seed import trace_slope, draw_trace, resolve_seeds_for_image
+from templates import CB_TEMPLATE
 
 
 # Color per wire (L1/L2/L3)
@@ -30,10 +31,15 @@ WIRE_COLORS = {
 BRANCH_COLOR = (0, 255, 255)  # Yellow
 
 
-def run_all_seeds(binary, ch, H, W):
+def run_all_seeds(binary, ch, H, W, image_path):
     """Run trace_slope on all 6 CB seeds. Returns list of per-seed results."""
+    all_seeds = resolve_seeds_for_image(image_path)
+    cb_seed_names = list(CB_TEMPLATE['seeds'].keys())   # L1_top, L1_bot, ...
     results = []
-    for name, (sx, sy, sdir) in CB_SEEDS.items():
+    for name in cb_seed_names:
+        if name not in all_seeds:
+            continue
+        sx, sy, sdir = all_seeds[name]
         cx, cy = find_center(binary, sx, sy, ORIENT[sdir])
         paths, events, branches = trace_slope(binary, cx, cy, sdir, ch, name)
         results.append({
@@ -139,9 +145,10 @@ def main():
     ch = Crosshair()
 
     print(f'Image: {W}x{H}')
-    print(f'Running {len(CB_SEEDS)} seeds...\n')
+    cb_count = len(CB_TEMPLATE['seeds'])
+    print(f'Running {cb_count} seeds...\n')
 
-    results = run_all_seeds(binary, ch, H, W)
+    results = run_all_seeds(binary, ch, H, W, args.image)
 
     print_summary(results)
     print()
