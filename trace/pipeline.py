@@ -6,14 +6,51 @@ GREEN zone: Schematic area raw text extraction via Google Vision OCR.
 Uses boundary_dimensions.json for exact crop coordinates.
 """
 
+import csv
 import json
 import re
 from pathlib import Path
+from typing import Optional
 
 from trace.pdf_renderer import PDFRenderer
 from trace.google_ocr import GoogleOCR
 from trace.extraction_schema import validate_catalog, validate_schematic_text
 from trace import registry
+from trace.paragraph_filter import apply_filter, load_glossary
+from trace.annotator import annotate
+
+
+def _esc_for_csv(value):
+    """Prefix '*' to any string starting with '=' so Excel/Numbers
+    doesn't interpret it as a formula on CSV import."""
+    if isinstance(value, str) and value.startswith("="):
+        return "*" + value
+    return value
+
+
+def _write_filtered_csv(csv_path: Path, section: str, sheet: str,
+                        page_num: int, filtered: list) -> None:
+    """Write filtered paragraphs to CSV with Excel-safe escaping."""
+    with open(csv_path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow([
+            "section", "sheet", "page", "origin_idx", "sub_idx", "rule",
+            "text_nospace", "text_joined", "word_count", "orientation",
+            "x", "y", "width", "height", "center_x", "center_y", "tight",
+        ])
+        for p in filtered:
+            w.writerow([
+                _esc_for_csv(section), sheet, page_num,
+                p.get("origin_idx", ""), p.get("sub_idx", 0),
+                p.get("rule", ""),
+                _esc_for_csv(p.get("text_nospace", "")),
+                _esc_for_csv(p.get("text_joined", "")),
+                p.get("word_count", len(p.get("words", []))),
+                p.get("orientation", ""),
+                p["x"], p["y"], p["width"], p["height"],
+                p["x"] + p["width"] // 2, p["y"] + p["height"] // 2,
+                p.get("tight", False),
+            ])
 
 
 def _parse_red_zone(text_a: str, text_b: str) -> dict:
@@ -151,7 +188,11 @@ def catalog_pdf(pdf_path: str, dpi: int = 200,
 
 def extract_schematic_text(pdf_path: str, dpi: int = 200,
                            output_dir: str = "extraction_results",
-                           registry_path: str = "schematic_registry.json") -> dict:
+                           registry_path: str = "schematic_registry.json",
+                           apply_paragraph_filter: bool = False,
+                           annotate_output: bool = False,
+                           knowledge_path: Optional[str] = None,
+                           section_code: str = "=10") -> dict:
     """
     Extract ALL text from the schematic area (GREEN zone) of each page.
     Uses Google Vision OCR — returns raw text with positions. No parsing.
@@ -161,6 +202,16 @@ def extract_schematic_text(pdf_path: str, dpi: int = 200,
         dpi: Render resolution
         output_dir: Directory for individual JSON outputs
         registry_path: Path to the registry JSON file
+        apply_paragraph_filter: If True, run paragraph_filter.apply_filter
+            on Google's paragraph groupings to split doubled cross-refs,
+            cross-ref tails, decimal overflows, and digit-only glues.
+            Writes a CSV of filtered paragraphs alongside the JSON.
+        annotate_output: If True, draw every filtered paragraph bbox onto
+            the rendered schematic PNG and save to output_dir.
+        knowledge_path: Path to trace_knowledge.json for the glossary
+            (sections + locations). Required when apply_paragraph_filter
+            is True; falls back to './trace_knowledge.json' if None.
+        section_code: Section tag (e.g. '=10') embedded in the CSV.
 
     Returns:
         Summary dict with results
@@ -178,6 +229,13 @@ def extract_schematic_text(pdf_path: str, dpi: int = 200,
     # Create output directory
     Path(output_dir).mkdir(exist_ok=True)
 
+    # Load glossary if the filter is enabled
+    sections = set()
+    if apply_paragraph_filter:
+        kp = knowledge_path or "trace_knowledge.json"
+        sections, _ = load_glossary(kp)
+        print(f"Paragraph filter enabled — loaded {len(sections)} sections")
+
     # Load registry
     reg = registry.load(registry_path)
 
@@ -187,9 +245,11 @@ def extract_schematic_text(pdf_path: str, dpi: int = 200,
     print(f"Using: Google Vision OCR (schematic area)")
     print(f"{'='*50}")
 
+    pdf_stem = Path(pdf_path).stem
     results = []
     success_count = 0
     total_detections = 0
+    total_filtered = 0
 
     for page_num in range(1, total_pages + 1):
         # Render schematic area crop
@@ -203,34 +263,71 @@ def extract_schematic_text(pdf_path: str, dpi: int = 200,
         print("OCR...", end=" ")
         raw_data = ocr.extract_text_with_positions(schematic_img)
 
-        if raw_data is not None:
-            # Validate and enrich
-            schematic_data = validate_schematic_text(raw_data, source_pdf=pdf_name, page_number=page_num)
-
-            # Store in registry
-            registry.store_schematic_text(reg, pdf_name, page_num, schematic_data,
-                                          pdf_path=pdf_path, total_pages=total_pages)
-
-            # Write individual JSON
-            out_file = Path(output_dir) / f"{Path(pdf_path).stem}_page_{page_num}_schematic.json"
-            with open(out_file, "w") as f:
-                json.dump(schematic_data, f, indent=2)
-
-            count = schematic_data.get("detection_count", 0)
-            total_detections += count
-            print(f"done → {count} text detections")
-
-            results.append(schematic_data)
-            success_count += 1
-        else:
+        if raw_data is None:
             print("FAILED")
             results.append(None)
+            continue
+
+        # Validate and enrich
+        schematic_data = validate_schematic_text(
+            raw_data, source_pdf=pdf_name, page_number=page_num
+        )
+
+        # Apply paragraph filter if requested
+        filtered = None
+        if apply_paragraph_filter:
+            paragraphs = schematic_data.get("paragraphs", [])
+            detections = schematic_data.get("detections", [])
+            filtered = apply_filter(paragraphs, detections, sections)
+            schematic_data["filtered_paragraphs"] = filtered
+            schematic_data["filtered_count"] = len(filtered)
+
+        # Store in registry
+        registry.store_schematic_text(
+            reg, pdf_name, page_num, schematic_data,
+            pdf_path=pdf_path, total_pages=total_pages,
+        )
+
+        # Write individual JSON
+        out_file = Path(output_dir) / f"{pdf_stem}_page_{page_num}_schematic.json"
+        with open(out_file, "w") as f:
+            json.dump(schematic_data, f, indent=2)
+
+        count = schematic_data.get("detection_count", 0)
+        total_detections += count
+
+        if filtered is not None:
+            # Write CSV of filtered paragraphs
+            # Sheet number comes from the page for now (convention for 10.pdf).
+            sheet = f"{100 + page_num}"
+            csv_file = (Path(output_dir)
+                        / f"{pdf_stem}_sheet_{sheet}_paragraphs.csv")
+            _write_filtered_csv(csv_file, section_code, sheet, page_num, filtered)
+            total_filtered += len(filtered)
+
+            # Annotate if requested
+            if annotate_output:
+                ann_file = (Path(output_dir)
+                            / f"{pdf_stem}_sheet_{sheet}_annotated.png")
+                annotate(schematic_img, filtered, str(ann_file))
+                print(f"done → {count} words, "
+                      f"{len(filtered)} filtered paragraphs, annotated")
+            else:
+                print(f"done → {count} words, {len(filtered)} filtered paragraphs")
+        else:
+            print(f"done → {count} text detections")
+
+        results.append(schematic_data)
+        success_count += 1
 
     # Save registry
     registry.save(reg, registry_path)
 
     print(f"\n{'='*50}")
-    print(f"Extracted {success_count}/{total_pages} pages ({total_detections} total detections)")
+    print(f"Extracted {success_count}/{total_pages} pages "
+          f"({total_detections} total detections)")
+    if apply_paragraph_filter:
+        print(f"Filtered paragraphs total: {total_filtered}")
     print(f"Registry: {registry_path}")
     print(f"Details:  {output_dir}/")
 
@@ -239,6 +336,7 @@ def extract_schematic_text(pdf_path: str, dpi: int = 200,
         "total_pages": total_pages,
         "pages_extracted": success_count,
         "total_detections": total_detections,
+        "total_filtered": total_filtered if apply_paragraph_filter else None,
         "output_dir": output_dir,
         "registry_path": registry_path,
         "results": results,
