@@ -104,6 +104,8 @@ def validate_schematic_text(data: dict, source_pdf: str = "", page_number: int =
         "full_text": data.get("full_text", ""),
         "detections": data.get("detections", []),
         "detection_count": data.get("detection_count", 0),
+        "paragraphs": data.get("paragraphs", []),
+        "paragraph_count": data.get("paragraph_count", 0),
         "page_number": page_number,
         "source_pdf": source_pdf,
         "indexed_with": "google-vision-ocr",
