@@ -18,6 +18,10 @@ ENV/
 # PDF Cache - Regenerate on each computer
 .trace_cache/
 
+# Pipeline outputs - regeneratable by running the pipeline
+pipeline_500dpi/
+extraction_results/
+
 # Note: PDFs in schematics/ are tracked by Git LFS (see .gitattributes)
 # They will be stored in LFS, not regular git
 
