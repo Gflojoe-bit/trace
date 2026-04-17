@@ -9,6 +9,7 @@ Uses boundary_dimensions.json for exact crop coordinates.
 import csv
 import json
 import re
+import shutil
 from pathlib import Path
 from typing import Optional
 
@@ -305,15 +306,25 @@ def extract_schematic_text(pdf_path: str, dpi: int = 200,
             _write_filtered_csv(csv_file, section_code, sheet, page_num, filtered)
             total_filtered += len(filtered)
 
+            # Save the clean cropped schematic PNG alongside the CSV so
+            # downstream wire tracers can work on the same coordinate
+            # system that the filtered paragraphs were computed from.
+            # `schematic_img` is the path to the cached cropped PNG that
+            # Google Vision OCR'd — copying it avoids any re-encoding.
+            clean_file = Path(output_dir) / f"{pdf_stem}_sheet_{sheet}.png"
+            shutil.copy2(schematic_img, clean_file)
+
             # Annotate if requested
             if annotate_output:
                 ann_file = (Path(output_dir)
                             / f"{pdf_stem}_sheet_{sheet}_annotated.png")
                 annotate(schematic_img, filtered, str(ann_file))
                 print(f"done → {count} words, "
-                      f"{len(filtered)} filtered paragraphs, annotated")
+                      f"{len(filtered)} filtered paragraphs, "
+                      f"clean PNG + annotated")
             else:
-                print(f"done → {count} words, {len(filtered)} filtered paragraphs")
+                print(f"done → {count} words, "
+                      f"{len(filtered)} filtered paragraphs, clean PNG")
         else:
             print(f"done → {count} text detections")
 
