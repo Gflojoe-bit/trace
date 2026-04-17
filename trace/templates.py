@@ -21,6 +21,8 @@ import csv
 import re
 import numpy as np
 
+from crosshair_tracer import DOT_FILL_THRESHOLD, DOT_RADIUS
+
 # =============================================================================
 # Templates
 # =============================================================================
@@ -217,6 +219,33 @@ def resolve_xref_template(template, anchor):
 _DIR_VEC = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}
 
 
+def find_dot_near_label(binary, ch, anchor, search_radius=45, step=2):
+    """
+    Scan a ±search_radius window around the label center for the position
+    with the highest dot_fill that also passes is_real_dot. This is the
+    natural anchor for a 4-way terminal seed — wires radiate from the dot.
+
+    Returns (x, y) of the dot center, or None if no real dot found.
+    """
+    cx, cy = anchor['cx'], anchor['cy']
+    H, W = binary.shape
+    best = None
+    best_fill = DOT_FILL_THRESHOLD  # must beat threshold to qualify
+    for dy in range(-search_radius, search_radius + 1, step):
+        ny = cy + dy
+        if not (0 <= ny < H):
+            continue
+        for dx in range(-search_radius, search_radius + 1, step):
+            nx = cx + dx
+            if not (0 <= nx < W):
+                continue
+            fill = ch.dot_fill(binary, nx, ny)
+            if fill >= best_fill and ch.is_real_dot(binary, nx, ny):
+                best_fill = fill
+                best = (nx, ny)
+    return best
+
+
 _SNAP_MAX_CLUSTER_WIDTH = 14  # dashes on this dataset are up to ~13 px
                               # wide (short horizontal strokes on vertical
                               # ground wires). Horizontal caps at component
@@ -307,14 +336,18 @@ def snap_seed_to_wire(binary, sx, sy, direction, max_scan=25, perp_scan=15):
     return (sx, sy)
 
 
-def resolve_terminal_template(template, anchor, binary=None):
+def resolve_terminal_template(template, anchor, binary=None, ch=None):
     """
-    Terminal seeds go in all 4 directions at bbox_margin distance.
-    Host components' layouts vary, so we can't pre-pick a direction.
+    Terminal seeds go in all 4 directions. Strategy in preference order:
 
-    If `binary` is provided, each seed is snapped onto the nearest wire
-    in its scan direction so the starting position sits squarely on the
-    wire rather than an arbitrary bbox-offset point.
+      1. If `binary` and `ch` are provided and a real dot is found near
+         the label, center the 4-way seeds on the DOT, each offset by
+         DOT_RADIUS + 4 pixels outward. Wires radiate from terminal dots,
+         so this is the natural anchor.
+      2. Otherwise, if only `binary` is provided, use the bbox edge +
+         bbox_margin as the seed position and snap each seed to the
+         nearest narrow wire along its direction (snap_seed_to_wire).
+      3. Otherwise (no binary), fall back to raw bbox-margin positions.
     """
     cx, cy = anchor['cx'], anchor['cy']
     bl = anchor['x']
@@ -322,25 +355,42 @@ def resolve_terminal_template(template, anchor, binary=None):
     br = bl + anchor['width']
     bb = bt + anchor['height']
     margin = template['bbox_margin']
-    raw_seeds = {
-        'up':    (cx, bt - margin, 'up'),
-        'down':  (cx, bb + margin, 'down'),
-        'left':  (bl - margin, cy, 'left'),
-        'right': (br + margin, cy, 'right'),
-    }
-    if binary is not None:
-        seeds = {}
-        for name, (sx, sy, sdir) in raw_seeds.items():
-            nsx, nsy = snap_seed_to_wire(binary, sx, sy, sdir)
-            seeds[name] = (nsx, nsy, sdir)
+    dot_center = None
+
+    if binary is not None and ch is not None:
+        dot_center = find_dot_near_label(binary, ch, anchor)
+
+    if dot_center is not None:
+        dx_off = DOT_RADIUS + 4
+        dot_x, dot_y = dot_center
+        seeds = {
+            'up':    (dot_x, dot_y - dx_off, 'up'),
+            'down':  (dot_x, dot_y + dx_off, 'down'),
+            'left':  (dot_x - dx_off, dot_y, 'left'),
+            'right': (dot_x + dx_off, dot_y, 'right'),
+        }
     else:
-        seeds = raw_seeds
+        raw_seeds = {
+            'up':    (cx, bt - margin, 'up'),
+            'down':  (cx, bb + margin, 'down'),
+            'left':  (bl - margin, cy, 'left'),
+            'right': (br + margin, cy, 'right'),
+        }
+        if binary is not None:
+            seeds = {
+                name: (*snap_seed_to_wire(binary, sx, sy, sdir), sdir)
+                for name, (sx, sy, sdir) in raw_seeds.items()
+            }
+        else:
+            seeds = raw_seeds
+
     return {
         'anchor':     (cx, cy),
         'label_text': anchor['text'],
         'orient':     anchor['orient'],
         'box':        (bl, bt, br, bb),
         'seeds':      seeds,
+        'dot_center': dot_center,   # None if no dot was found
     }
 
 
@@ -435,13 +485,13 @@ def get_all_seeds(text_anchors):
     return seeds
 
 
-def get_all_resolved_templates(text_anchors, binary=None):
+def get_all_resolved_templates(text_anchors, binary=None, ch=None):
     """
     Like get_all_seeds but returns the FULL resolved template per instance,
     including the box. Useful for template visualization.
 
-    If `binary` is provided, terminal-style (TERM, PE) seeds are snapped
-    onto the nearest wire in each seed direction.
+    If `binary` and `ch` are provided, terminal-style (TERM, PE) seeds
+    use dot-anchored placement; if only `binary`, they use wire-snap.
 
     Returns list of (kind, resolved_template) tuples.
     """
@@ -455,8 +505,8 @@ def get_all_resolved_templates(text_anchors, binary=None):
     for tm in find_anchors_by_any_regex(
             text_anchors, TERMINAL_TEMPLATE['label_regexes']):
         out.append(('TERM', resolve_terminal_template(
-            TERMINAL_TEMPLATE, tm, binary=binary)))
+            TERMINAL_TEMPLATE, tm, binary=binary, ch=ch)))
     for pe in find_anchors_by_regex(text_anchors, PE_TEMPLATE['label_regex']):
         out.append(('PE', resolve_terminal_template(
-            PE_TEMPLATE, pe, binary=binary)))
+            PE_TEMPLATE, pe, binary=binary, ch=ch)))
     return out

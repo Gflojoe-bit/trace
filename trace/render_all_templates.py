@@ -13,6 +13,7 @@ from pathlib import Path
 from templates import (
     load_text_anchors, get_all_resolved_templates,
 )
+from crosshair_tracer import Crosshair
 
 
 KIND_COLORS = {
@@ -42,6 +43,11 @@ def draw_one(vis, kind, tpl):
         cv2.putText(vis, tpl.get('label_text', kind),
                     (x0 - 2, y0 - 6),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2)
+    # Mark the detected dot center (if the resolver found one)
+    dot_center = tpl.get('dot_center')
+    if dot_center:
+        cv2.circle(vis, dot_center, 4, (0, 0, 255), -1)    # red dot
+        cv2.circle(vis, dot_center, 7, (255, 255, 255), 1)
     for name, (sx, sy, sdir) in tpl['seeds'].items():
         H, W = vis.shape[:2]
         if not (0 <= sx < W and 0 <= sy < H):
@@ -64,9 +70,10 @@ def main():
         return
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     _, binary = cv2.threshold(gray, 140, 255, cv2.THRESH_BINARY_INV)
+    ch = Crosshair()
 
     anchors = load_text_anchors(csv_path)
-    resolved = get_all_resolved_templates(anchors, binary=binary)
+    resolved = get_all_resolved_templates(anchors, binary=binary, ch=ch)
 
     print(f'Rendering {len(resolved)} template instances:')
     by_kind = {}

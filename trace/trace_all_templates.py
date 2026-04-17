@@ -195,7 +195,7 @@ def main():
         term_counts[base_id] = term_counts.get(base_id, 0) + 1
         instance_id = (base_id if term_counts[base_id] == 1
                        else f'{base_id}__{term_counts[base_id]}')
-        tpl = resolve_terminal_template(TERMINAL_TEMPLATE, tm_anchor, binary=binary)
+        tpl = resolve_terminal_template(TERMINAL_TEMPLATE, tm_anchor, binary=binary, ch=ch)
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             term_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}'))
@@ -209,7 +209,7 @@ def main():
         pe_counts[base_id] = pe_counts.get(base_id, 0) + 1
         instance_id = (base_id if pe_counts[base_id] == 1
                        else f'{base_id}__{pe_counts[base_id]}')
-        tpl = resolve_terminal_template(PE_TEMPLATE, pe_anchor, binary=binary)
+        tpl = resolve_terminal_template(PE_TEMPLATE, pe_anchor, binary=binary, ch=ch)
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             pe_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
