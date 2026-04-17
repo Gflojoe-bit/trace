@@ -14,8 +14,10 @@ from crosshair_tracer import Crosshair, find_center, ORIENT, DOT_RADIUS
 from trace_from_seed import trace_slope
 from templates import (
     load_text_anchors, find_anchors, find_anchors_by_prefix,
-    find_anchors_by_regex, resolve_template, resolve_xref_template,
-    CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, _xref_seed_id,
+    find_anchors_by_regex, find_anchors_by_any_regex,
+    resolve_template, resolve_xref_template, resolve_terminal_template,
+    CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
+    _xref_seed_id, _terminal_seed_id,
 )
 
 
@@ -35,6 +37,12 @@ XREF_COLORS = {
     'right':  (255, 255, 100),
     'top':    (100, 255, 255),  # yellow-ish
     'bottom': (100, 255, 255),
+}
+TERM_COLORS = {
+    'up':    (150, 255, 150),
+    'down':  (150, 255, 150),
+    'left':  (255, 150, 255),
+    'right': (255, 150, 255),
 }
 BRANCH_COLOR = (0, 255, 255)
 
@@ -171,9 +179,24 @@ def main():
             xref_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}'))
 
+    # === TERMINAL trace ===
+    term_results = []
+    term_counts = {}
+    for tm_anchor in find_anchors_by_any_regex(
+            anchors, TERMINAL_TEMPLATE['label_regexes']):
+        base_id = _terminal_seed_id(tm_anchor['text'])
+        term_counts[base_id] = term_counts.get(base_id, 0) + 1
+        instance_id = (base_id if term_counts[base_id] == 1
+                       else f'{base_id}__{term_counts[base_id]}')
+        tpl = resolve_terminal_template(TERMINAL_TEMPLATE, tm_anchor)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            term_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}'))
+
     print_summary('CB template', cb_results)
     print_summary('PB template', pb_results)
     print_summary('XREF template', xref_results)
+    print_summary('TERM template', term_results)
 
     # === Render combined visualization ===
     vis = img.copy()
@@ -191,6 +214,10 @@ def main():
         kind = r['label'].split('_')[-1]     # left, right, top, bottom
         color = XREF_COLORS.get(kind, (200, 200, 200))
         draw_result(vis, r, color, 3)
+    for r in term_results:
+        kind = r['label'].split('_')[-1]     # up, down, left, right
+        color = TERM_COLORS.get(kind, (200, 200, 200))
+        draw_result(vis, r, color, 2)
 
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(args.output, vis)

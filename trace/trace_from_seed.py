@@ -429,6 +429,12 @@ def trace_slope(binary, start_x, start_y, direction, ch, label=''):
             elapsed = step - drift_start_step
             if left_arm >= 0.4 or right_arm >= 0.4:
                 drift_watch = False  # corner/crossing, not blade
+            elif elapsed >= BLADE_DRIFT_WINDOW:
+                # Timeout ALWAYS runs, even when off-wire (dark_center None).
+                # Otherwise drift_watch gates off the forward-commit counter
+                # indefinitely and the tracer marches across empty space
+                # until it bumps into another wire (see T_V1_up bug).
+                drift_watch = False
             elif dark_center is not None:
                 drift = abs(dark_center - drift_start_center)
                 if drift >= BLADE_DRIFT_MIN:
@@ -440,8 +446,6 @@ def trace_slope(binary, start_x, start_y, direction, ch, label=''):
                         'step': step,
                     })
                     break
-                elif elapsed >= BLADE_DRIFT_WINDOW:
-                    drift_watch = False
 
         # === WIDTH BUMP DETECTION (labels + blade eligibility) ===
         if not in_dot and not committed:

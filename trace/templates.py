@@ -70,6 +70,22 @@ XREF_TEMPLATE = {
     'bbox_margin': 15,               # pixels outside bbox to place the seed
 }
 
+# Terminal labels — small numeric or letter+digit tags next to terminal
+# circles on component bodies (e.g. PB1 terminals 13/14, MPM1 connector
+# terminals 15-18, CB1 phase labels V1/V3).
+#
+# Seeds are generated in all four directions (up/down/left/right) at
+# bbox_margin distance, because the wire exit direction depends on the
+# host component's layout and can't be inferred from the label text.
+# Empty directions dead-end fast in the tracer (harmless).
+TERMINAL_TEMPLATE = {
+    'label_regexes': (
+        r'^\d{1,3}$',                # digit-only: 1, 2, 13, 14, 100
+        r'^[A-Za-z]\d{1,2}$',        # letter+digit: V1, L2, K3
+    ),
+    'bbox_margin': 15,
+}
+
 
 # =============================================================================
 # OCR CSV loader
@@ -129,6 +145,12 @@ def find_anchors_by_regex(anchors, pattern):
     return [a for a in anchors if rx.match(a['text'])]
 
 
+def find_anchors_by_any_regex(anchors, patterns):
+    """All anchors whose text matches any of the given regex patterns."""
+    compiled = [re.compile(p) for p in patterns]
+    return [a for a in anchors if any(rx.match(a['text']) for rx in compiled)]
+
+
 # =============================================================================
 # Template resolution
 # =============================================================================
@@ -179,6 +201,38 @@ def resolve_xref_template(template, anchor):
     }
 
 
+def resolve_terminal_template(template, anchor):
+    """
+    Terminal seeds go in all 4 directions at bbox_margin distance.
+    Host components' layouts vary, so we can't pre-pick a direction.
+    """
+    cx, cy = anchor['cx'], anchor['cy']
+    bl = anchor['x']
+    bt = anchor['y']
+    br = bl + anchor['width']
+    bb = bt + anchor['height']
+    margin = template['bbox_margin']
+    seeds = {
+        'up':    (cx, bt - margin, 'up'),
+        'down':  (cx, bb + margin, 'down'),
+        'left':  (bl - margin, cy, 'left'),
+        'right': (br + margin, cy, 'right'),
+    }
+    return {
+        'anchor':     (cx, cy),
+        'label_text': anchor['text'],
+        'orient':     anchor['orient'],
+        'box':        (bl, bt, br, bb),
+        'seeds':      seeds,
+    }
+
+
+def _terminal_seed_id(text):
+    """Turn '13' → 'T_13', 'L2' → 'T_L2', '100' → 'T_100'."""
+    safe = re.sub(r'[^A-Za-z0-9]', '_', text)
+    return f'T_{safe}'
+
+
 def _xref_seed_id(text):
     """Turn '=61/33.3' → 'XR_61_33_3', '/102.3' → 'XR_same_102_3'."""
     # Strip leading = or /
@@ -225,11 +279,22 @@ def get_all_seeds(text_anchors):
     xref_counts = {}
     for xr in find_anchors_by_regex(text_anchors, XREF_TEMPLATE['label_regex']):
         base_id = _xref_seed_id(xr['text'])      # 'XR_61_33_3'
-        # Duplicate IDs get _1, _2 suffixes
         xref_counts[base_id] = xref_counts.get(base_id, 0) + 1
         instance_id = (base_id if xref_counts[base_id] == 1
                        else f'{base_id}__{xref_counts[base_id]}')
         tpl = resolve_xref_template(XREF_TEMPLATE, xr)
+        for name, seed in tpl['seeds'].items():
+            seeds[f'{instance_id}_{name}'] = seed
+
+    # Terminal labels — small numeric or letter+digit tags.
+    term_counts = {}
+    for tm in find_anchors_by_any_regex(
+            text_anchors, TERMINAL_TEMPLATE['label_regexes']):
+        base_id = _terminal_seed_id(tm['text'])
+        term_counts[base_id] = term_counts.get(base_id, 0) + 1
+        instance_id = (base_id if term_counts[base_id] == 1
+                       else f'{base_id}__{term_counts[base_id]}')
+        tpl = resolve_terminal_template(TERMINAL_TEMPLATE, tm)
         for name, seed in tpl['seeds'].items():
             seeds[f'{instance_id}_{name}'] = seed
 
@@ -250,4 +315,7 @@ def get_all_resolved_templates(text_anchors):
         out.append(('PB', resolve_template(PB_TEMPLATE, pb)))
     for xr in find_anchors_by_regex(text_anchors, XREF_TEMPLATE['label_regex']):
         out.append(('XREF', resolve_xref_template(XREF_TEMPLATE, xr)))
+    for tm in find_anchors_by_any_regex(
+            text_anchors, TERMINAL_TEMPLATE['label_regexes']):
+        out.append(('TERM', resolve_terminal_template(TERMINAL_TEMPLATE, tm)))
     return out
