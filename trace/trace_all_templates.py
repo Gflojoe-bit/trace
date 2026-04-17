@@ -14,7 +14,8 @@ from crosshair_tracer import Crosshair, find_center, ORIENT, DOT_RADIUS
 from trace_from_seed import trace_slope
 from templates import (
     load_text_anchors, find_anchors, find_anchors_by_prefix,
-    resolve_template, CB_TEMPLATE, PB_TEMPLATE,
+    find_anchors_by_regex, resolve_template, resolve_xref_template,
+    CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, _xref_seed_id,
 )
 
 
@@ -29,10 +30,27 @@ PB_COLORS = {
     'right':  (255, 200,   0),  # orange-cyan
     'bottom': (  0, 200, 255),  # yellow
 }
+XREF_COLORS = {
+    'left':   (255, 255, 100),  # cyan-ish
+    'right':  (255, 255, 100),
+    'top':    (100, 255, 255),  # yellow-ish
+    'bottom': (100, 255, 255),
+}
 BRANCH_COLOR = (0, 255, 255)
 
 
 def trace_one(binary, ch, sx, sy, sdir, label):
+    H, W = binary.shape
+    if not (0 <= sx < W and 0 <= sy < H):
+        # Seed landed outside the image — likely a label near a crop edge.
+        return {
+            'label':  label,
+            'seed':   (sx, sy),
+            'dir':    sdir,
+            'paths':  [],
+            'events': [{'type': 'out_of_bounds', 'x': sx, 'y': sy}],
+            'branches': [],
+        }
     cx, cy = find_center(binary, sx, sy, ORIENT[sdir])
     paths, events, branches = trace_slope(binary, cx, cy, sdir, ch, label)
     return {
@@ -140,8 +158,22 @@ def main():
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             pb_results.append(trace_one(binary, ch, sx, sy, sdir, f'{pb_id}_{name}'))
 
+    # === XREF trace ===
+    xref_results = []
+    xref_counts = {}
+    for xr_anchor in find_anchors_by_regex(anchors, XREF_TEMPLATE['label_regex']):
+        base_id = _xref_seed_id(xr_anchor['text'])
+        xref_counts[base_id] = xref_counts.get(base_id, 0) + 1
+        instance_id = (base_id if xref_counts[base_id] == 1
+                       else f'{base_id}__{xref_counts[base_id]}')
+        tpl = resolve_xref_template(XREF_TEMPLATE, xr_anchor)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            xref_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}'))
+
     print_summary('CB template', cb_results)
     print_summary('PB template', pb_results)
+    print_summary('XREF template', xref_results)
 
     # === Render combined visualization ===
     vis = img.copy()
@@ -155,6 +187,10 @@ def main():
         kind = r['label'].split('_')[-1]     # top, right, bottom
         color = PB_COLORS.get(kind, (200, 200, 200))
         draw_result(vis, r, color, 4)
+    for r in xref_results:
+        kind = r['label'].split('_')[-1]     # left, right, top, bottom
+        color = XREF_COLORS.get(kind, (200, 200, 200))
+        draw_result(vis, r, color, 3)
 
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(args.output, vis)

@@ -18,6 +18,7 @@ The offsets here came from the user's annotated drawings:
     ~/Desktop/noell/annotations/10_sheet_101_500dpi_PB_template.png
 """
 import csv
+import re
 
 # =============================================================================
 # Templates
@@ -49,6 +50,26 @@ PB_TEMPLATE = {
     },
 }
 
+# Cross-reference labels like `=61/33.3` (cross-section) or `/102.3`
+# (same-section). Unlike CB/PB, xref seeds are bbox-relative because the
+# text length varies, so the seed position depends on the label's own
+# bounding box, not a fixed pixel offset.
+#
+#   Horizontal labels: wire enters from left or right (rarely both).
+#     → seed at (bbox.left - margin, cy) going left
+#     → seed at (bbox.right + margin, cy) going right
+#
+#   Vertical labels: wire enters from top, bottom, or both.
+#     → seed at (cx, bbox.top - margin) going up
+#     → seed at (cx, bbox.bottom + margin) going down
+#
+# Both sides are always generated. An empty side will dead-end fast in
+# the tracer (no wire found by find_center), which is harmless.
+XREF_TEMPLATE = {
+    'label_regex': r'^[=/]\d',      # =61/33.3, =61, /102.3, etc.
+    'bbox_margin': 15,               # pixels outside bbox to place the seed
+}
+
 
 # =============================================================================
 # OCR CSV loader
@@ -69,6 +90,7 @@ def load_text_anchors(csv_path):
         reader = csv.DictReader(f)
         fieldnames = reader.fieldnames or []
         use_nospace = 'text_nospace' in fieldnames
+        has_orient = 'orientation' in fieldnames
         for row in reader:
             if use_nospace:
                 text = row['text_nospace'].strip()
@@ -77,10 +99,15 @@ def load_text_anchors(csv_path):
             else:
                 text = row['text'].strip()
             anchors.append({
-                'sheet': row['sheet'],
-                'text':  text,
-                'cx':    int(row['center_x']),
-                'cy':    int(row['center_y']),
+                'sheet':  row['sheet'],
+                'text':   text,
+                'x':      int(row['x']),
+                'y':      int(row['y']),
+                'width':  int(row['width']),
+                'height': int(row['height']),
+                'cx':     int(row['center_x']),
+                'cy':     int(row['center_y']),
+                'orient': row['orientation'] if has_orient else 'horizontal',
             })
     return anchors
 
@@ -94,6 +121,12 @@ def find_anchors_by_prefix(anchors, prefix, max_len=6):
     """All anchors whose text starts with prefix and is short (label-like)."""
     return [a for a in anchors
             if a['text'].startswith(prefix) and len(a['text']) <= max_len]
+
+
+def find_anchors_by_regex(anchors, pattern):
+    """All anchors whose text matches the given regex (re.match, not fullmatch)."""
+    rx = re.compile(pattern)
+    return [a for a in anchors if rx.match(a['text'])]
 
 
 # =============================================================================
@@ -113,6 +146,54 @@ def resolve_template(template, anchor):
             for name, (dx, dy, d) in template['seeds'].items()
         },
     }
+
+
+def resolve_xref_template(template, anchor):
+    """
+    Xref seeds are bbox-relative, not fixed-offset. Seed positions come
+    from the label's own bounding box and orientation. Always generates
+    both sides — empty sides will dead-end quickly in the tracer.
+    """
+    cx, cy = anchor['cx'], anchor['cy']
+    bl = anchor['x']
+    bt = anchor['y']
+    br = bl + anchor['width']
+    bb = bt + anchor['height']
+    margin = template['bbox_margin']
+    if anchor['orient'] == 'horizontal':
+        seeds = {
+            'left':  (bl - margin, cy, 'left'),
+            'right': (br + margin, cy, 'right'),
+        }
+    else:   # vertical
+        seeds = {
+            'top':    (cx, bt - margin, 'up'),
+            'bottom': (cx, bb + margin, 'down'),
+        }
+    return {
+        'anchor':     (cx, cy),
+        'label_text': anchor['text'],
+        'orient':     anchor['orient'],
+        'box':        (bl, bt, br, bb),
+        'seeds':      seeds,
+    }
+
+
+def _xref_seed_id(text):
+    """Turn '=61/33.3' → 'XR_61_33_3', '/102.3' → 'XR_same_102_3'."""
+    # Strip leading = or /
+    if text.startswith('='):
+        body = text[1:]
+        prefix = 'XR'
+    elif text.startswith('/'):
+        body = text[1:]
+        prefix = 'XR_same'
+    else:
+        body = text
+        prefix = 'XR'
+    # Replace non-alnum with underscore
+    safe = re.sub(r'[^A-Za-z0-9]', '_', body)
+    return f'{prefix}_{safe}'
 
 
 def get_all_seeds(text_anchors):
@@ -139,6 +220,19 @@ def get_all_seeds(text_anchors):
         for name, seed in tpl['seeds'].items():
             seeds[f'{pb_id}_{name}'] = seed
 
+    # Cross-reference labels — many per sheet, duplicates allowed
+    # (e.g. two /102.3 labels on different wires).
+    xref_counts = {}
+    for xr in find_anchors_by_regex(text_anchors, XREF_TEMPLATE['label_regex']):
+        base_id = _xref_seed_id(xr['text'])      # 'XR_61_33_3'
+        # Duplicate IDs get _1, _2 suffixes
+        xref_counts[base_id] = xref_counts.get(base_id, 0) + 1
+        instance_id = (base_id if xref_counts[base_id] == 1
+                       else f'{base_id}__{xref_counts[base_id]}')
+        tpl = resolve_xref_template(XREF_TEMPLATE, xr)
+        for name, seed in tpl['seeds'].items():
+            seeds[f'{instance_id}_{name}'] = seed
+
     return seeds
 
 
@@ -154,4 +248,6 @@ def get_all_resolved_templates(text_anchors):
         out.append(('CB', resolve_template(CB_TEMPLATE, cb)))
     for pb in find_anchors_by_prefix(text_anchors, PB_TEMPLATE['label_prefix']):
         out.append(('PB', resolve_template(PB_TEMPLATE, pb)))
+    for xr in find_anchors_by_regex(text_anchors, XREF_TEMPLATE['label_regex']):
+        out.append(('XREF', resolve_xref_template(XREF_TEMPLATE, xr)))
     return out
