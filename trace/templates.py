@@ -86,6 +86,15 @@ TERMINAL_TEMPLATE = {
     'bbox_margin': 15,
 }
 
+# Protective-earth (ground) labels. Plain PE has vertical wires entering
+# from above and below. PE-busbar is a horizontal ground bus continuing
+# to the right. Same 4-directional seed strategy as terminals — empty
+# directions dead-end fast.
+PE_TEMPLATE = {
+    'label_regex': r'^(PE|PE-busbar)$',
+    'bbox_margin': 15,
+}
+
 
 # =============================================================================
 # OCR CSV loader
@@ -233,6 +242,11 @@ def _terminal_seed_id(text):
     return f'T_{safe}'
 
 
+def _pe_seed_id(text):
+    """Turn 'PE' → 'PE', 'PE-busbar' → 'PE_busbar'."""
+    return re.sub(r'[^A-Za-z0-9]', '_', text)
+
+
 def _xref_seed_id(text):
     """Turn '=61/33.3' → 'XR_61_33_3', '/102.3' → 'XR_same_102_3'."""
     # Strip leading = or /
@@ -298,6 +312,18 @@ def get_all_seeds(text_anchors):
         for name, seed in tpl['seeds'].items():
             seeds[f'{instance_id}_{name}'] = seed
 
+    # PE (protective earth / ground) labels. Reuses the 4-directional
+    # bbox-relative seed layout from the terminal template.
+    pe_counts = {}
+    for pe in find_anchors_by_regex(text_anchors, PE_TEMPLATE['label_regex']):
+        base_id = _pe_seed_id(pe['text'])
+        pe_counts[base_id] = pe_counts.get(base_id, 0) + 1
+        instance_id = (base_id if pe_counts[base_id] == 1
+                       else f'{base_id}__{pe_counts[base_id]}')
+        tpl = resolve_terminal_template(PE_TEMPLATE, pe)
+        for name, seed in tpl['seeds'].items():
+            seeds[f'{instance_id}_{name}'] = seed
+
     return seeds
 
 
@@ -318,4 +344,6 @@ def get_all_resolved_templates(text_anchors):
     for tm in find_anchors_by_any_regex(
             text_anchors, TERMINAL_TEMPLATE['label_regexes']):
         out.append(('TERM', resolve_terminal_template(TERMINAL_TEMPLATE, tm)))
+    for pe in find_anchors_by_regex(text_anchors, PE_TEMPLATE['label_regex']):
+        out.append(('PE', resolve_terminal_template(PE_TEMPLATE, pe)))
     return out

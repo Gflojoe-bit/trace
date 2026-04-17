@@ -16,8 +16,8 @@ from templates import (
     load_text_anchors, find_anchors, find_anchors_by_prefix,
     find_anchors_by_regex, find_anchors_by_any_regex,
     resolve_template, resolve_xref_template, resolve_terminal_template,
-    CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
-    _xref_seed_id, _terminal_seed_id,
+    CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE, PE_TEMPLATE,
+    _xref_seed_id, _terminal_seed_id, _pe_seed_id,
 )
 
 
@@ -43,6 +43,12 @@ TERM_COLORS = {
     'down':  (150, 255, 150),
     'left':  (255, 150, 255),
     'right': (255, 150, 255),
+}
+PE_COLORS = {
+    'up':    (0, 150, 255),    # orange
+    'down':  (0, 150, 255),
+    'left':  (0, 150, 255),
+    'right': (0, 150, 255),
 }
 BRANCH_COLOR = (0, 255, 255)
 
@@ -193,10 +199,24 @@ def main():
             term_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}'))
 
+    # === PE trace ===
+    pe_results = []
+    pe_counts = {}
+    for pe_anchor in find_anchors_by_regex(anchors, PE_TEMPLATE['label_regex']):
+        base_id = _pe_seed_id(pe_anchor['text'])
+        pe_counts[base_id] = pe_counts.get(base_id, 0) + 1
+        instance_id = (base_id if pe_counts[base_id] == 1
+                       else f'{base_id}__{pe_counts[base_id]}')
+        tpl = resolve_terminal_template(PE_TEMPLATE, pe_anchor)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            pe_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}'))
+
     print_summary('CB template', cb_results)
     print_summary('PB template', pb_results)
     print_summary('XREF template', xref_results)
     print_summary('TERM template', term_results)
+    print_summary('PE template', pe_results)
 
     # === Render combined visualization ===
     vis = img.copy()
@@ -218,6 +238,10 @@ def main():
         kind = r['label'].split('_')[-1]     # up, down, left, right
         color = TERM_COLORS.get(kind, (200, 200, 200))
         draw_result(vis, r, color, 2)
+    for r in pe_results:
+        kind = r['label'].split('_')[-1]
+        color = PE_COLORS.get(kind, (200, 200, 200))
+        draw_result(vis, r, color, 3)
 
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(args.output, vis)
