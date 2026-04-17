@@ -10,7 +10,7 @@ Produces a single visualization showing all 6 traces color-coded by wire:
 
 Usage:
     python3 trace_cb_seeds.py
-    python3 trace_cb_seeds.py --image extraction_results/10_sheet_101_500dpi.png
+    python3 trace_cb_seeds.py --image pipeline_500dpi/10_sheet_101.png
 """
 import cv2
 import argparse
@@ -129,9 +129,9 @@ def print_summary(results):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--image', default='extraction_results/10_sheet_101_500dpi.png')
-    ap.add_argument('--output', default='extraction_results/cb_all_seeds.png')
-    ap.add_argument('--json', default='extraction_results/cb_all_seeds.json')
+    ap.add_argument('--image', default='pipeline_500dpi/10_sheet_101.png')
+    ap.add_argument('--output', default='pipeline_500dpi/cb_all_seeds.png')
+    ap.add_argument('--json', default='pipeline_500dpi/cb_all_seeds.json')
     args = ap.parse_args()
 
     img = cv2.imread(args.image)
@@ -168,10 +168,6 @@ def main():
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(args.output, vis)
 
-    finder_path = f'/Users/josephgorenflo/Documents/traceagentmain/extraction_results_500dpi/cb_all_seeds.png'
-    Path(finder_path).parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(finder_path, vis)
-
     # Save JSON summary (no path points, just events/branches/segment metadata)
     json_data = []
     for r in results:
@@ -195,7 +191,6 @@ def main():
 
     print(f'Saved:')
     print(f'  {args.output}')
-    print(f'  {finder_path}')
     print(f'  {args.json}')
 
 

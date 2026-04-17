@@ -109,9 +109,9 @@ def print_summary(group, results):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--image', default='extraction_results/10_sheet_101_500dpi.png')
-    ap.add_argument('--csv',   default='extraction_results/10_sheet_101_text_500dpi.csv')
-    ap.add_argument('--output', default='extraction_results/all_templates_trace.png')
+    ap.add_argument('--image', default='pipeline_500dpi/10_sheet_101.png')
+    ap.add_argument('--csv',   default='pipeline_500dpi/10_sheet_101_paragraphs.csv')
+    ap.add_argument('--output', default='pipeline_500dpi/all_templates_trace.png')
     args = ap.parse_args()
 
     img = cv2.imread(args.image)
@@ -158,10 +158,7 @@ def main():
 
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(args.output, vis)
-    finder = '/Users/josephgorenflo/Documents/traceagentmain/extraction_results_500dpi/all_templates_trace.png'
-    Path(finder).parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(finder, vis)
-    print(f'\nSaved:\n  {args.output}\n  {finder}')
+    print(f'\nSaved: {args.output}')
 
 
 if __name__ == '__main__':

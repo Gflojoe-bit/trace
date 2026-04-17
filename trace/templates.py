@@ -55,13 +55,30 @@ PB_TEMPLATE = {
 # =============================================================================
 
 def load_text_anchors(csv_path):
-    """Parse OCR CSV → list of dicts with text + center coordinates."""
+    """
+    Parse OCR CSV → list of dicts with text + center coordinates.
+
+    Supports both the original schema (with a `text` column) and the new
+    merged-paragraphs schema emitted by the friendly-mendel pipeline
+    (with `text_nospace` / `text_joined` columns). When the new schema
+    is used, a leading `*` (an Excel-formula guard on `=...` cross-refs)
+    is stripped automatically.
+    """
     anchors = []
     with open(csv_path, 'r') as f:
-        for row in csv.DictReader(f):
+        reader = csv.DictReader(f)
+        fieldnames = reader.fieldnames or []
+        use_nospace = 'text_nospace' in fieldnames
+        for row in reader:
+            if use_nospace:
+                text = row['text_nospace'].strip()
+                if text.startswith('*'):
+                    text = text[1:]
+            else:
+                text = row['text'].strip()
             anchors.append({
                 'sheet': row['sheet'],
-                'text':  row['text'].strip(),
+                'text':  text,
                 'cx':    int(row['center_x']),
                 'cy':    int(row['center_y']),
             })

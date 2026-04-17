@@ -643,14 +643,28 @@ from templates import load_text_anchors, get_all_seeds
 
 
 def resolve_seeds_for_image(image_path):
-    """Look up the OCR CSV next to the image and return all template seeds."""
+    """Look up the OCR CSV next to the image and return all template seeds.
+
+    Tries a few conventions in order:
+      1. `<image_stem>_paragraphs.csv` next to the image (new pipeline)
+      2. `<image_stem>_text_500dpi.csv` next to the image (legacy pipeline)
+      3. Standard sheet-101 CSV in pipeline_500dpi/ (new)
+      4. Standard sheet-101 CSV in extraction_results/ (legacy)
+    """
     from pathlib import Path
     img_path = Path(image_path)
-    csv_path = img_path.with_name(img_path.stem + '_text_500dpi.csv')
-    if not csv_path.exists():
-        # Fall back to the standard sheet-101 CSV
-        csv_path = Path('extraction_results/10_sheet_101_text_500dpi.csv')
-    return get_all_seeds(load_text_anchors(str(csv_path)))
+    candidates = [
+        img_path.with_name(img_path.stem + '_paragraphs.csv'),
+        img_path.with_name(img_path.stem + '_text_500dpi.csv'),
+        Path('pipeline_500dpi/10_sheet_101_paragraphs.csv'),
+        Path('extraction_results/10_sheet_101_text_500dpi.csv'),
+    ]
+    for c in candidates:
+        if c.exists():
+            return get_all_seeds(load_text_anchors(str(c)))
+    raise FileNotFoundError(
+        f'No OCR CSV found for image {image_path}. '
+        f'Tried: {[str(c) for c in candidates]}')
 
 
 def draw_trace(img, paths, events, branches=None, color=(255, 100, 0)):
@@ -695,13 +709,13 @@ def draw_trace(img, paths, events, branches=None, color=(255, 100, 0)):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--image', default='extraction_results/10_sheet_101_500dpi.png')
+    ap.add_argument('--image', default='pipeline_500dpi/10_sheet_101.png')
     ap.add_argument('--seed', help='CB seed name')
     ap.add_argument('--x', type=int)
     ap.add_argument('--y', type=int)
     ap.add_argument('--dir', help='up/down/left/right')
     ap.add_argument('--label', default='trace')
-    ap.add_argument('--output', default='extraction_results/{label}_trace.png')
+    ap.add_argument('--output', default='pipeline_500dpi/{label}_trace.png')
     args = ap.parse_args()
 
     if args.seed:
@@ -737,11 +751,7 @@ def main():
     Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(out_path, vis)
 
-    finder_path = f'/Users/josephgorenflo/Documents/traceagentmain/extraction_results_500dpi/{label}_trace.png'
-    Path(finder_path).parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(finder_path, vis)
-
-    print(f'\nSaved:\n  {out_path}\n  {finder_path}')
+    print(f'\nSaved: {out_path}')
 
 
 if __name__ == '__main__':

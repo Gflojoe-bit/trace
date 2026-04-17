@@ -43,8 +43,8 @@ def draw_template(vis, tpl):
 
 
 def main():
-    img_path = 'extraction_results/10_sheet_101_500dpi.png'
-    csv_path = 'extraction_results/10_sheet_101_text_500dpi.csv'
+    img_path = 'pipeline_500dpi/10_sheet_101.png'
+    csv_path = 'pipeline_500dpi/10_sheet_101_paragraphs.csv'
 
     img = cv2.imread(img_path)
     anchors = load_text_anchors(csv_path)
@@ -65,7 +65,7 @@ def main():
             print(f"  seed {name}: ({sx},{sy}) dir={sdir}")
         draw_template(vis, tpl)
 
-    full_path = 'extraction_results/pb_template.png'
+    full_path = 'pipeline_500dpi/pb_template.png'
     Path(full_path).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(full_path, vis)
 
@@ -73,13 +73,9 @@ def main():
     first = resolve_template(PB_TEMPLATE, pb_anchors[0])
     x0, y0, x1, y1 = first['box']
     crop = vis[max(0, y0 - 60):y1 + 60, max(0, x0 - 80):x1 + 80]
-    crop_path = 'extraction_results/pb_template_crop.png'
+    crop_path = 'pipeline_500dpi/pb_template_crop.png'
     cv2.imwrite(crop_path, crop)
-
-    finder_path = '/Users/josephgorenflo/Documents/traceagentmain/extraction_results_500dpi/pb_template_crop.png'
-    Path(finder_path).parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(finder_path, crop)
-    print(f'\nSaved:\n  {full_path}\n  {crop_path}\n  {finder_path}')
+    print(f'\nSaved:\n  {full_path}\n  {crop_path}')
 
 
 if __name__ == '__main__':
