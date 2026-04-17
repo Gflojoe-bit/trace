@@ -31,15 +31,23 @@ def _esc_for_csv(value):
 
 def _write_filtered_csv(csv_path: Path, section: str, sheet: str,
                         page_num: int, filtered: list) -> None:
-    """Write filtered paragraphs to CSV with Excel-safe escaping."""
+    """Write filtered paragraphs to CSV with Excel-safe escaping.
+
+    The `fuzz_corrected` column summarises any Rule C OCR corrections
+    applied to the paragraph (e.g. 'VZ->V2', 'GOW->GDW').
+    """
     with open(csv_path, "w", newline="") as f:
         w = csv.writer(f)
         w.writerow([
             "section", "sheet", "page", "origin_idx", "sub_idx", "rule",
             "text_nospace", "text_joined", "word_count", "orientation",
             "x", "y", "width", "height", "center_x", "center_y", "tight",
+            "fuzz_corrected",
         ])
         for p in filtered:
+            fuzz = p.get("fuzz_corrections") or []
+            fuzz_str = ";".join(f"{c['original']}->{c['corrected']}"
+                                for c in fuzz)
             w.writerow([
                 _esc_for_csv(section), sheet, page_num,
                 p.get("origin_idx", ""), p.get("sub_idx", 0),
@@ -51,6 +59,7 @@ def _write_filtered_csv(csv_path: Path, section: str, sheet: str,
                 p["x"], p["y"], p["width"], p["height"],
                 p["x"] + p["width"] // 2, p["y"] + p["height"] // 2,
                 p.get("tight", False),
+                fuzz_str,
             ])
 
 
@@ -232,10 +241,12 @@ def extract_schematic_text(pdf_path: str, dpi: int = 200,
 
     # Load glossary if the filter is enabled
     sections = set()
+    locations = set()
     if apply_paragraph_filter:
         kp = knowledge_path or "trace_knowledge.json"
-        sections, _ = load_glossary(kp)
-        print(f"Paragraph filter enabled — loaded {len(sections)} sections")
+        sections, locations = load_glossary(kp)
+        print(f"Paragraph filter enabled — loaded {len(sections)} sections, "
+              f"{len(locations)} locations")
 
     # Load registry
     reg = registry.load(registry_path)
@@ -279,7 +290,8 @@ def extract_schematic_text(pdf_path: str, dpi: int = 200,
         if apply_paragraph_filter:
             paragraphs = schematic_data.get("paragraphs", [])
             detections = schematic_data.get("detections", [])
-            filtered = apply_filter(paragraphs, detections, sections)
+            filtered = apply_filter(paragraphs, detections, sections,
+                                    locations=locations)
             schematic_data["filtered_paragraphs"] = filtered
             schematic_data["filtered_count"] = len(filtered)
 

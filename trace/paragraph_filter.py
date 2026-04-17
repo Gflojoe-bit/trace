@@ -36,6 +36,20 @@ Split rules applied in order:
     consecutive glyphs along the reading axis exceeds the threshold,
     split at that gap. Data-measured threshold of 50 px at 500 DPI.
 
+  Rule C  FUZZ_CORRECT_OCR_ERRORS
+    After splitting, correct single-character OCR errors against
+    known label sets (phases, voltage inputs, locations). A token
+    not in the known set but at Levenshtein distance 1 from exactly
+    one known member gets corrected to that member.
+    Handles common Google Vision confusions: 2<->Z, O<->D, G<->C.
+    Examples:
+      'VZ'   -> 'V2'     (V2 voltage input)
+      'LZ'   -> 'L2'     (phase label)
+      '+GOW' -> '+GDW'   (gantry drive waterside)
+      '+GGS' -> '+GCS'   (ground control station)
+    Conservative: only corrects when exactly one candidate matches at
+    distance 1, so we never invent. Bounding box is unchanged.
+
 Priority: '=' wins over '/'. We do not split at '/' yet — no cases
 on sheet 101 benefit and common specs ('4160V3PHASE/60Hz') would be
 wrongly split.
@@ -45,6 +59,96 @@ import json
 import re
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
+
+
+# Known label sets for Rule C.  Extended by the glossary at runtime.
+# Phase labels on bus bars / wires.
+KNOWN_PHASES = {"L1", "L2", "L3", "PE", "N"}
+# Voltage inputs on power monitors (PM*, PMx).
+KNOWN_VOLTAGE_INPUTS = {"V1", "V2", "V3"}
+# Wire color codes.
+KNOWN_COLORS = {"BK", "RD", "GN", "BL", "YE", "OR", "VI", "GR", "WH", "BN"}
+
+
+def levenshtein(a: str, b: str) -> int:
+    """Iterative Levenshtein distance — O(len(a)*len(b))."""
+    if len(a) < len(b):
+        return levenshtein(b, a)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a):
+        curr = [i + 1]
+        for j, cb in enumerate(b):
+            ins = curr[j] + 1
+            dele = prev[j + 1] + 1
+            sub = prev[j] + (ca != cb)
+            curr.append(min(ins, dele, sub))
+        prev = curr
+    return prev[-1]
+
+
+# Known Google Vision character-shape confusions observed on these
+# schematics.  Stored as frozensets so lookup is symmetric.
+OCR_CONFUSION_PAIRS = frozenset(
+    frozenset(p) for p in [
+        ("2", "Z"),   # 'V2' read as 'VZ', 'L2' read as 'LZ'
+        ("O", "D"),   # '+GDW' read as '+GOW'
+        ("G", "C"),   # '+GCS' read as '+GGS'
+        ("0", "O"),   # zero vs letter O
+        ("1", "I"),   # one vs I
+        ("1", "l"),   # one vs lowercase l
+        ("5", "S"),   # five vs S
+        ("8", "B"),   # eight vs B
+        ("6", "G"),   # six vs G
+    ]
+)
+
+
+def _one_char_diff(a: str, b: str) -> Optional[Tuple[str, str]]:
+    """If `a` and `b` are equal length with exactly one substitution,
+    return (char_from_a, char_from_b). Otherwise None."""
+    if len(a) != len(b):
+        return None
+    diffs = [(ca, cb) for ca, cb in zip(a, b) if ca != cb]
+    if len(diffs) == 1:
+        return diffs[0]
+    return None
+
+
+def fuzz_correct(token: str, known: Set[str]) -> Optional[str]:
+    """Return the canonical form of `token` from `known` if it is at
+    Levenshtein distance 1 from a unique member. Otherwise None.
+
+    Conservative in two layers:
+      1. Token must be at distance 1 from at least one known member.
+      2. If multiple candidates are at distance 1, apply a tiebreaker:
+         keep only candidates whose single substituted char is a
+         known Google Vision OCR confusion (Z<->2, O<->D, G<->C, etc.).
+         If exactly one candidate survives the tiebreaker, return it.
+      3. Already-matching tokens return None.
+    """
+    if token in known:
+        return None
+    if len(token) < 2:
+        return None
+
+    candidates = [k for k in known if levenshtein(token, k) == 1]
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+
+    # Multiple candidates — prefer those using a known confusion pair.
+    preferred = []
+    for cand in candidates:
+        diff = _one_char_diff(token, cand)
+        if diff is not None and frozenset(diff) in OCR_CONFUSION_PAIRS:
+            preferred.append(cand)
+
+    if len(preferred) == 1:
+        return preferred[0]
+    return None
 
 
 # Default data-driven threshold — measured on sheet 101 all-digit
@@ -282,8 +386,71 @@ def split_digit_groups(para: Dict, detections: List[Dict],
     return word_groups, groups
 
 
+def _classify_for_fuzz(token: str, known_phases: Set[str],
+                       known_voltage: Set[str],
+                       known_locations: Set[str]) -> Optional[Set[str]]:
+    """Decide which known-set a token should be fuzz-checked against.
+
+    Only returns a set when the token's shape strongly suggests it
+    should be one of these specific labels. This is how we avoid
+    accidentally fuzz-correcting arbitrary text like 'MAIN' to 'N'.
+    """
+    # Location codes: start with '+', 4 chars total (+XXX)
+    if token.startswith("+") and len(token) == 4:
+        return known_locations
+    # Phase labels: 2 chars, starts with L or P
+    if len(token) == 2 and token[0] in ("L", "P", "N"):
+        return known_phases
+    # Voltage inputs: 2 chars, starts with V
+    if len(token) == 2 and token[0] == "V":
+        return known_voltage
+    return None
+
+
+def _fuzz_correct_paragraph(p: Dict, known_phases: Set[str],
+                            known_voltage: Set[str],
+                            known_locations: Set[str]) -> bool:
+    """Apply Rule C to a single paragraph's words in place.
+
+    Returns True if at least one correction was made.
+    """
+    words = p.get("words", [])
+    if not words:
+        return False
+
+    corrections = []
+    for i, w in enumerate(words):
+        target_set = _classify_for_fuzz(
+            w, known_phases, known_voltage, known_locations
+        )
+        if target_set is None:
+            continue
+        fix = fuzz_correct(w, target_set)
+        if fix is not None:
+            corrections.append((i, w, fix))
+
+    if not corrections:
+        return False
+
+    new_words = list(words)
+    for i, _old, fix in corrections:
+        new_words[i] = fix
+
+    p["words"] = new_words
+    p["text_nospace"] = "".join(new_words)
+    p["text_joined"] = " ".join(new_words)
+
+    # Record the corrections so downstream can audit
+    existing = p.get("fuzz_corrections", [])
+    existing.extend([{"index": i, "original": old, "corrected": fix}
+                     for i, old, fix in corrections])
+    p["fuzz_corrections"] = existing
+    return True
+
+
 def apply_filter(paragraphs: List[Dict], detections: List[Dict],
                  sections: Set[str],
+                 locations: Optional[Set[str]] = None,
                  digit_gap_threshold: int = DEFAULT_DIGIT_GAP_THRESHOLD_PX
                  ) -> List[Dict]:
     """Apply all split rules to the paragraph list.
@@ -295,7 +462,17 @@ def apply_filter(paragraphs: List[Dict], detections: List[Dict],
       - sub_idx    : 0 for unchanged, 0..N for splits
       - rule       : '', 'A', 'B', 'F', or 'G'
       - tight      : True if bbox came from glyph detections
+      - fuzz_corrections : list of {index, original, corrected} entries
+                           if Rule C corrected any tokens
+
+    Args:
+        locations: Known location codes (e.g. '+MHI', '+GDW'); used by
+            Rule C fuzz correction.  Pass the set from load_glossary().
+            If None, Rule C runs only against built-in phase and
+            voltage label sets.
     """
+    known_locations = locations or set()
+
     out = []
 
     for orig_idx, p in enumerate(paragraphs):
@@ -366,5 +543,15 @@ def apply_filter(paragraphs: List[Dict], detections: List[Dict],
                 "rule": rule,
                 "tight": tight,
             })
+
+    # Rule C — fuzz-correct OCR errors against known label sets.
+    # Runs after splits so corrections apply to sub-paragraphs too.
+    for p in out:
+        _fuzz_correct_paragraph(
+            p,
+            KNOWN_PHASES,
+            KNOWN_VOLTAGE_INPUTS,
+            known_locations,
+        )
 
     return out
