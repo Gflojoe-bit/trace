@@ -30,24 +30,26 @@ Same trio exists for sheets 102 and 103.
 
 ## CSV schema — what the tracer needs to read
 
-Header (new):
+Header (current):
 ```
 section,sheet,page,origin_idx,sub_idx,rule,text_nospace,text_joined,
-word_count,orientation,x,y,width,height,center_x,center_y,tight
+word_count,orientation,x,y,width,height,center_x,center_y,tight,
+fuzz_corrected
 ```
 
 Key columns for anchor loading:
 
-| Column          | Meaning                                              |
-|-----------------|------------------------------------------------------|
-| `text_nospace`  | Text joined without spaces (e.g. `=61/33.3`, `-CB1`) |
-| `text_joined`   | Text with spaces (e.g. `=61 / 33.3`)                 |
-| `x, y`          | Top-left of bounding box (in the cropped PNG coords) |
-| `width, height` | Bbox dimensions                                      |
-| `center_x, center_y` | Precomputed bbox center                         |
-| `orientation`   | `horizontal` or `vertical`                           |
-| `rule`          | `''` if unchanged, `A/B/F/G` if split                |
-| `tight`         | `True` if bbox came from glyph detections            |
+| Column              | Meaning                                              |
+|---------------------|------------------------------------------------------|
+| `text_nospace`      | Text joined without spaces (e.g. `=61/33.3`, `-CB1`) |
+| `text_joined`       | Text with spaces (e.g. `=61 / 33.3`)                 |
+| `x, y`              | Top-left of bounding box (in cropped PNG coords)     |
+| `width, height`     | Bbox dimensions                                      |
+| `center_x, center_y`| Precomputed bbox center                              |
+| `orientation`       | `horizontal` or `vertical`                           |
+| `rule`              | `''` if unchanged, `A/B/F/G` if split                |
+| `tight`             | `True` if bbox came from glyph detections            |
+| `fuzz_corrected`    | Semicolon-separated list of `orig->fixed` (Rule C)   |
 
 **Note for `load_text_anchors()`:** the old CSV had a `text` column.  The
 new CSV has `text_nospace` and `text_joined` instead.  Use `text_nospace`
@@ -62,6 +64,13 @@ text = row["text_nospace"]
 if text.startswith("*"):
     text = text[1:]
 ```
+
+**`fuzz_corrected` column** — semicolon-separated list of
+`original->fixed` pairs if Rule C corrected any Google Vision OCR
+errors in this paragraph.  For example `VZ->V2;GOW->GDW`.  The
+`text_nospace` and `text_joined` fields already carry the corrected
+form — this column is just an audit trail.  Paragraphs with no
+corrections have an empty value here.
 
 ---
 
@@ -104,6 +113,58 @@ tracer ever needs to split these, talk to the merge branch first.
 `15161718` becomes four separate anchors (`15`, `16`, `17`, `18`), each
 with a tight bbox.  `56` becomes two (`5`, `6`).
 
+### OCR character substitutions auto-corrected (Rule C)
+Google Vision makes a handful of single-character substitution errors
+on short labels.  Rule C corrects them against three known sets:
+
+- **Phase labels**: `{L1, L2, L3, PE, N}`
+- **Voltage inputs**: `{V1, V2, V3}`
+- **Locations**: 61 entries from the glossary
+
+Verified corrections on sheet 101:
+- `VZ` -> `V2`   (V2 voltage input on PM1; Z read as 2)
+- `LZ` -> `L2`   (L2 phase label inside `L2-SPARE-HVR-GCS`)
+- `PO` -> `PE`   (ground symbol graphic, possibly not real text —
+                  flagged via `fuzz_corrected` column)
+
+Rule C only corrects when the token looks like it **should** be a
+member of a known set (shape classifier), so arbitrary text like
+`MAIN`, `AWG`, `HVR`, component codes etc. are not mutated.  When
+multiple candidates are distance 1 away, a tiebreaker prefers
+substitutions that match known Google Vision confusion pairs
+(2<->Z, O<->D, G<->C, 0<->O, 1<->I, 5<->S, 8<->B, 6<->G).
+
+Bounding boxes are unchanged.  Any corrected paragraph still points
+to the same pixels — only the text string is cleaned up.
+
+---
+
+## Known OCR gaps (NOT filter-fixable)
+
+The filter can split glued paragraphs and correct character errors,
+but it cannot recover text that Google Vision never returned.  On
+sheet 101, these labels are visible in the image but absent from the
+CSV:
+
+| Missing on sheet 101 | Where | Expected bbox (rough) |
+|----------------------|-------|------------------------|
+| `L1` | left bus bar, phase label | ~(2400, 1466) |
+| `L`  | CT1 secondary (×3 across CT1/CT2/CT3) | ~(2480, 780) etc. |
+| `l`  | CT1 secondary output (×3 across CT1/CT2/CT3) | ~(2540, 780) etc. |
+
+Additionally Google returned `Kk` as a single 2-char token for each
+of the 3 CT transformer primaries (at x≈2363/2428/2494, y≈701/898/1096).
+Those are really **two** labels (`K` primary + `k` secondary) stacked
+tightly together.  They are not split by any rule today — no existing
+rule targets `<UpperCase><lowercase>` same-letter glues.
+
+If the tracer needs these anchors, options are:
+1. Template-match them relative to a known landmark (e.g. the closest
+   `Kk` paragraph + a fixed offset for L/l).
+2. Run a second OCR pass on a narrow crop with different settings.
+3. Add a rule on the merge branch to split `Kk`-style pairs.  Worth
+   doing if 2+ sheets have this problem consistently.
+
 ---
 
 ## How to reproduce
@@ -139,9 +200,11 @@ page).  Tell the merge branch and we'll add it.
 
 ## Branch state on `claude/friendly-mendel`
 
-8 commits, last one `765a454`:
+10 commits, last one `225d719`:
 
 ```
+225d719  Add Rule C — fuzz-correct OCR errors against known label sets
+616744a  Add INSTRUCTIONS_FOR_WIRE_TRACER.md
 765a454  Save clean cropped schematic PNG per page for downstream tracers
 e5b0479  Add pipeline outputs to .gitignore, clean up superseded scripts
 eb09930  Add diagnostic scripts for paragraph rules and digit gaps
@@ -153,3 +216,14 @@ e910bd3  Add paragraph_filter module with split rules A, B, F, G
 ```
 
 Not pushed — stays local per current policy.
+
+## Regression verified (post-Rule C)
+
+- Sheet 101: 169 paragraphs (unchanged)
+- Sheet 102: 208 paragraphs (unchanged)
+- Sheet 103: 110 paragraphs (unchanged)
+- Split events (Rules A/B/F/G): all 7 still fire on the same origin
+  indices with the same rule names
+- All 20 canonical anchors present in `text_nospace` or as substrings
+  of compound identifiers
+- Rule C mutations: 3 total (all on sheet 101, all verified)
