@@ -17,11 +17,12 @@ from crosshair_tracer import Crosshair
 
 
 KIND_COLORS = {
-    'CB':   (255, 255,   0),   # cyan
-    'PB':   (255,   0, 255),   # magenta
-    'XREF': (100, 255, 100),   # lime green
-    'TERM': (  0, 165, 255),   # orange
-    'PE':   (  0,  80, 180),   # dark orange/brown
+    'CB':        (255, 255,   0),   # cyan
+    'PB':        (255,   0, 255),   # magenta
+    'XREF':      (100, 255, 100),   # lime green
+    'TERM':      (  0, 165, 255),   # orange
+    'PE':        (  0,  80, 180),   # dark orange/brown
+    'PE_BUSBAR': (  0, 180, 255),   # light orange
 }
 
 DIR_VEC = {

@@ -16,8 +16,10 @@ from templates import (
     load_text_anchors, find_anchors, find_anchors_by_prefix,
     find_anchors_by_regex, find_anchors_by_any_regex,
     resolve_template, resolve_xref_template, resolve_terminal_template,
+    resolve_pe_busbar_template,
     find_shared_row_ys, _collect_terminal_like_anchors,
-    CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE, PE_TEMPLATE,
+    CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
+    PE_TEMPLATE, PE_BUSBAR_TEMPLATE,
     _xref_seed_id, _terminal_seed_id, _pe_seed_id,
 )
 
@@ -219,11 +221,27 @@ def main():
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
                 allow_dashed=pe_allow_dashed))
 
+    # === PE-busbar trace ===
+    busbar_results = []
+    busbar_counts = {}
+    busbar_allow_dashed = PE_BUSBAR_TEMPLATE.get('allow_dashed', False)
+    for pb_anchor in find_anchors_by_regex(anchors, PE_BUSBAR_TEMPLATE['label_regex']):
+        base_id = _pe_seed_id(pb_anchor['text'])
+        busbar_counts[base_id] = busbar_counts.get(base_id, 0) + 1
+        instance_id = (base_id if busbar_counts[base_id] == 1
+                       else f'{base_id}__{busbar_counts[base_id]}')
+        tpl = resolve_pe_busbar_template(PE_BUSBAR_TEMPLATE, pb_anchor)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            busbar_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                allow_dashed=busbar_allow_dashed))
+
     print_summary('CB template', cb_results)
     print_summary('PB template', pb_results)
     print_summary('XREF template', xref_results)
     print_summary('TERM template', term_results)
     print_summary('PE template', pe_results)
+    print_summary('PE-busbar template', busbar_results)
 
     # === Render combined visualization ===
     vis = img.copy()
@@ -246,6 +264,10 @@ def main():
         color = TERM_COLORS.get(kind, (200, 200, 200))
         draw_result(vis, r, color, 2)
     for r in pe_results:
+        kind = r['label'].split('_')[-1]
+        color = PE_COLORS.get(kind, (200, 200, 200))
+        draw_result(vis, r, color, 3)
+    for r in busbar_results:
         kind = r['label'].split('_')[-1]
         color = PE_COLORS.get(kind, (200, 200, 200))
         draw_result(vis, r, color, 3)

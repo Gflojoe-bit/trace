@@ -90,14 +90,24 @@ TERMINAL_TEMPLATE = {
 }
 
 # Protective-earth (ground) labels. Plain PE has vertical wires entering
-# from above and below. PE-busbar is a horizontal ground bus continuing
-# to the right. Same 4-directional seed strategy as terminals — empty
-# directions dead-end fast.
+# from above and below. Same 4-directional seed strategy as terminals —
+# empty directions dead-end fast. PE is the only template kind allowed
+# to trace dashed ground wires (passed to trace_slope as allow_dashed).
 PE_TEMPLATE = {
-    'label_regex': r'^(PE|PE-busbar)$',
+    'label_regex': r'^PE$',
     'bbox_margin': 15,
-    # PE is the only template allowed to trace dashed ground wires.
-    # Passed through to trace_slope(..., allow_dashed=True).
+    'allow_dashed': True,
+}
+
+# PE-busbar labels sit above the horizontal ground bus. The actual
+# junction dot is offset (+96, +27) from the label center (right of the
+# label, just below it) — confirmed by user annotation on sheet 101.
+# From that dot, wires may go out in any of the 4 directions. Single
+# seed origin (the dot), 4-directional from there.
+PE_BUSBAR_TEMPLATE = {
+    'label_regex': r'^PE-busbar$',
+    'dot_offset': (96, 27),        # from label center to the actual dot
+    'seed_radius': 18,             # pixels from the dot to each 4-way seed
     'allow_dashed': True,
 }
 
@@ -454,6 +464,36 @@ def _pe_seed_id(text):
     return re.sub(r'[^A-Za-z0-9]', '_', text)
 
 
+def resolve_pe_busbar_template(template, anchor):
+    """
+    PE-busbar seeds anchor on a specific junction-dot position offset
+    from the label center (derived from the user's annotation). From that
+    dot, 4 seeds go out in each direction by seed_radius pixels.
+    """
+    cx, cy = anchor['cx'], anchor['cy']
+    bl = anchor['x']
+    bt = anchor['y']
+    br = bl + anchor['width']
+    bb = bt + anchor['height']
+    dox, doy = template['dot_offset']
+    dot_x, dot_y = cx + dox, cy + doy
+    r = template['seed_radius']
+    seeds = {
+        'up':    (dot_x, dot_y - r, 'up'),
+        'down':  (dot_x, dot_y + r, 'down'),
+        'left':  (dot_x - r, dot_y, 'left'),
+        'right': (dot_x + r, dot_y, 'right'),
+    }
+    return {
+        'anchor':     (cx, cy),
+        'label_text': anchor['text'],
+        'orient':     anchor['orient'],
+        'box':        (bl, bt, br, bb),
+        'seeds':      seeds,
+        'dot_center': (dot_x, dot_y),
+    }
+
+
 def _xref_seed_id(text):
     """Turn '=61/33.3' → 'XR_61_33_3', '/102.3' → 'XR_same_102_3'."""
     # Strip leading = or /
@@ -523,8 +563,8 @@ def get_all_seeds(text_anchors):
         for name, seed in tpl['seeds'].items():
             seeds[f'{instance_id}_{name}'] = seed
 
-    # PE (protective earth / ground) labels. Reuses the 4-directional
-    # bbox-relative seed layout from the terminal template.
+    # PE (plain) labels. Reuses the 4-directional bbox-relative seed
+    # layout from the terminal template.
     pe_counts = {}
     for pe in find_anchors_by_regex(text_anchors, PE_TEMPLATE['label_regex']):
         base_id = _pe_seed_id(pe['text'])
@@ -533,6 +573,17 @@ def get_all_seeds(text_anchors):
                        else f'{base_id}__{pe_counts[base_id]}')
         tpl = resolve_terminal_template(
             PE_TEMPLATE, pe, shared_row_ys=shared_row_ys)
+        for name, seed in tpl['seeds'].items():
+            seeds[f'{instance_id}_{name}'] = seed
+
+    # PE-busbar labels — dot-offset anchored, 4-way.
+    pb_counts = {}
+    for pb in find_anchors_by_regex(text_anchors, PE_BUSBAR_TEMPLATE['label_regex']):
+        base_id = _pe_seed_id(pb['text'])
+        pb_counts[base_id] = pb_counts.get(base_id, 0) + 1
+        instance_id = (base_id if pb_counts[base_id] == 1
+                       else f'{base_id}__{pb_counts[base_id]}')
+        tpl = resolve_pe_busbar_template(PE_BUSBAR_TEMPLATE, pb)
         for name, seed in tpl['seeds'].items():
             seeds[f'{instance_id}_{name}'] = seed
 
@@ -567,4 +618,6 @@ def get_all_resolved_templates(text_anchors, binary=None, ch=None):
         out.append(('PE', resolve_terminal_template(
             PE_TEMPLATE, pe, binary=binary, ch=ch,
             shared_row_ys=shared_row_ys)))
+    for pb in find_anchors_by_regex(text_anchors, PE_BUSBAR_TEMPLATE['label_regex']):
+        out.append(('PE_BUSBAR', resolve_pe_busbar_template(PE_BUSBAR_TEMPLATE, pb)))
     return out
