@@ -62,9 +62,11 @@ def main():
     if img is None:
         print(f'cannot load {img_path}')
         return
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    _, binary = cv2.threshold(gray, 140, 255, cv2.THRESH_BINARY_INV)
 
     anchors = load_text_anchors(csv_path)
-    resolved = get_all_resolved_templates(anchors)
+    resolved = get_all_resolved_templates(anchors, binary=binary)
 
     print(f'Rendering {len(resolved)} template instances:')
     by_kind = {}

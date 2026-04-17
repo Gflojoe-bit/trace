@@ -19,6 +19,7 @@ The offsets here came from the user's annotated drawings:
 """
 import csv
 import re
+import numpy as np
 
 # =============================================================================
 # Templates
@@ -210,10 +211,101 @@ def resolve_xref_template(template, anchor):
     }
 
 
-def resolve_terminal_template(template, anchor):
+_DIR_VEC = {'up': (0, -1), 'down': (0, 1), 'left': (-1, 0), 'right': (1, 0)}
+
+
+_SNAP_MAX_CLUSTER_WIDTH = 14  # dashes on this dataset are up to ~13 px
+                              # wide (short horizontal strokes on vertical
+                              # ground wires). Horizontal caps at component
+                              # junctions span the entire perp_scan window
+                              # (31 px), so ≤14 catches real wires/dashes
+                              # but rejects bars.
+
+
+def _find_connected_cluster(row, center_idx):
+    """
+    Given a 1-D bool row and a center index, find the dark cluster that
+    contains center_idx (or nearest connected cluster if center is dark).
+    Returns (left_idx, right_idx) of the cluster, or None.
+    """
+    n = len(row)
+    if not np.any(row):
+        return None
+    if 0 <= center_idx < n and row[center_idx]:
+        left = center_idx
+        while left > 0 and row[left - 1]:
+            left -= 1
+        right = center_idx
+        while right < n - 1 and row[right + 1]:
+            right += 1
+        return (left, right)
+    # Center is white — find nearest cluster by scanning outward
+    for d in range(1, n):
+        for idx in (center_idx - d, center_idx + d):
+            if 0 <= idx < n and row[idx]:
+                left = right = idx
+                while left > 0 and row[left - 1]:
+                    left -= 1
+                while right < n - 1 and row[right + 1]:
+                    right += 1
+                return (left, right)
+    return None
+
+
+def snap_seed_to_wire(binary, sx, sy, direction, max_scan=25, perp_scan=15):
+    """
+    Starting from the naive seed (sx, sy), scan up to max_scan pixels in
+    `direction` looking for the first row/column with a narrow dark
+    cluster (≤ _SNAP_MAX_CLUSTER_WIDTH) on the expected wire line. If
+    found, snap the seed onto that cluster's center so subsequent
+    trace_slope starts squarely on the wire. Falls back to the input if
+    no narrow wire is found.
+
+    Wider clusters (horizontal caps, component bodies, busbars at
+    junctions) are skipped so the snap lands on the thin wire we
+    actually want to trace, not on a cap that happens to cross the seed
+    line.
+
+    The scan range is deliberately tight so we don't jump to a
+    neighboring terminal's wire — bbox_margin=15 plus max_scan=25 means
+    total reach ~40 px from the label center.
+    """
+    H, W = binary.shape
+    dx, dy = _DIR_VEC[direction]
+    for d in range(0, max_scan + 1):
+        nx = sx + dx * d
+        ny = sy + dy * d
+        if not (0 <= nx < W and 0 <= ny < H):
+            break
+        if dy != 0:   # seed travels vertically → scan the horizontal row
+            lo = max(0, nx - perp_scan)
+            hi = min(W, nx + perp_scan + 1)
+            row = (binary[ny, lo:hi] > 0)
+            cluster = _find_connected_cluster(row, nx - lo)
+            if cluster:
+                cl, cr = cluster
+                if cr - cl + 1 <= _SNAP_MAX_CLUSTER_WIDTH:
+                    return (lo + (cl + cr) // 2, int(ny))
+        else:          # horizontal travel → scan the vertical column
+            lo = max(0, ny - perp_scan)
+            hi = min(H, ny + perp_scan + 1)
+            col = (binary[lo:hi, nx] > 0)
+            cluster = _find_connected_cluster(col, ny - lo)
+            if cluster:
+                cl, cr = cluster
+                if cr - cl + 1 <= _SNAP_MAX_CLUSTER_WIDTH:
+                    return (int(nx), lo + (cl + cr) // 2)
+    return (sx, sy)
+
+
+def resolve_terminal_template(template, anchor, binary=None):
     """
     Terminal seeds go in all 4 directions at bbox_margin distance.
     Host components' layouts vary, so we can't pre-pick a direction.
+
+    If `binary` is provided, each seed is snapped onto the nearest wire
+    in its scan direction so the starting position sits squarely on the
+    wire rather than an arbitrary bbox-offset point.
     """
     cx, cy = anchor['cx'], anchor['cy']
     bl = anchor['x']
@@ -221,12 +313,19 @@ def resolve_terminal_template(template, anchor):
     br = bl + anchor['width']
     bb = bt + anchor['height']
     margin = template['bbox_margin']
-    seeds = {
+    raw_seeds = {
         'up':    (cx, bt - margin, 'up'),
         'down':  (cx, bb + margin, 'down'),
         'left':  (bl - margin, cy, 'left'),
         'right': (br + margin, cy, 'right'),
     }
+    if binary is not None:
+        seeds = {}
+        for name, (sx, sy, sdir) in raw_seeds.items():
+            nsx, nsy = snap_seed_to_wire(binary, sx, sy, sdir)
+            seeds[name] = (nsx, nsy, sdir)
+    else:
+        seeds = raw_seeds
     return {
         'anchor':     (cx, cy),
         'label_text': anchor['text'],
@@ -327,10 +426,13 @@ def get_all_seeds(text_anchors):
     return seeds
 
 
-def get_all_resolved_templates(text_anchors):
+def get_all_resolved_templates(text_anchors, binary=None):
     """
     Like get_all_seeds but returns the FULL resolved template per instance,
     including the box. Useful for template visualization.
+
+    If `binary` is provided, terminal-style (TERM, PE) seeds are snapped
+    onto the nearest wire in each seed direction.
 
     Returns list of (kind, resolved_template) tuples.
     """
@@ -343,7 +445,9 @@ def get_all_resolved_templates(text_anchors):
         out.append(('XREF', resolve_xref_template(XREF_TEMPLATE, xr)))
     for tm in find_anchors_by_any_regex(
             text_anchors, TERMINAL_TEMPLATE['label_regexes']):
-        out.append(('TERM', resolve_terminal_template(TERMINAL_TEMPLATE, tm)))
+        out.append(('TERM', resolve_terminal_template(
+            TERMINAL_TEMPLATE, tm, binary=binary)))
     for pe in find_anchors_by_regex(text_anchors, PE_TEMPLATE['label_regex']):
-        out.append(('PE', resolve_terminal_template(PE_TEMPLATE, pe)))
+        out.append(('PE', resolve_terminal_template(
+            PE_TEMPLATE, pe, binary=binary)))
     return out
