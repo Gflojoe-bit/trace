@@ -111,6 +111,30 @@ PE_BUSBAR_TEMPLATE = {
     'allow_dashed': True,
 }
 
+# Current transformers (CTs). Each -CT* label has two horizontal
+# secondary wires (K/k outputs) at consistent y-offsets from the label
+# center — one above (dy=-25), one below (dy=+22). Seeds go on those
+# wires heading RIGHT (into MPM1).
+#
+# Detection strategy: scan the expected row within a search window to
+# the right of the label and find the leftmost long horizontal dark run.
+# Seed is placed at the middle of that run. This "finds the coil sign"
+# by detecting the CT's secondary-output wire pattern directly —
+# sidesteps coil-symbol detection which is far less reliable.
+#
+# Wobble detection (find_coil_wobble) is available as a fallback for
+# sheets where the horizontal-wire detection fails, e.g. if secondary
+# wires aren't drawn in the standard way.
+CT_TEMPLATE = {
+    'label_regex': r'^-CT\d$',   # matches -CT1, -CT2, -CT3, ...
+    'seed_dy_up': -25,            # from label center to secondary wire (top)
+    'seed_dy_down': 22,           # from label center to secondary wire (bot)
+    'seed_y_tolerance': 2,        # try ±this many px if exact y misses
+    'search_dx': (100, 400),      # x range to scan for wire (right of label)
+    'min_wire_length': 30,        # min horizontal run length to call it a wire
+    'allow_dashed': False,
+}
+
 
 # =============================================================================
 # OCR CSV loader
@@ -464,6 +488,129 @@ def _pe_seed_id(text):
     return re.sub(r'[^A-Za-z0-9]', '_', text)
 
 
+def _ct_seed_id(text):
+    """Turn '-CT1' → 'CT1'."""
+    return re.sub(r'[^A-Za-z0-9]', '_', text).lstrip('_')
+
+
+def _find_horizontal_wire_run(binary, y, x_start, x_end, min_run):
+    """First horizontal dark run ≥ min_run pixels within [x_start, x_end]
+    at row y. Returns (run_start_x, run_end_x) or None."""
+    H, W = binary.shape
+    if not (0 <= y < H):
+        return None
+    x_start = max(0, x_start); x_end = min(W, x_end)
+    if x_start >= x_end:
+        return None
+    row = binary[y, x_start:x_end] > 0
+    in_run = False
+    run_start = 0
+    for i, v in enumerate(row):
+        if v and not in_run:
+            run_start = i
+            in_run = True
+        elif not v and in_run:
+            if i - run_start >= min_run:
+                return (x_start + run_start, x_start + i - 1)
+            in_run = False
+    if in_run and len(row) - run_start >= min_run:
+        return (x_start + run_start, x_start + len(row) - 1)
+    return None
+
+
+def find_coil_wobble(binary, x_range, y_range,
+                     min_height=25, min_wobble=3, min_variance=4,
+                     col_step=2, perp_win=15):
+    """
+    Fallback coil detector — scan columns for a vertical feature with
+    significant width variation (the coil wobble). Returns (x, y) of the
+    strongest wobble signal or None. Used only when horizontal-wire
+    detection fails.
+    """
+    x_lo, x_hi = x_range
+    y_lo, y_hi = y_range
+    H, W = binary.shape
+    x_lo = max(0, x_lo); x_hi = min(W, x_hi)
+    y_lo = max(0, y_lo); y_hi = min(H, y_hi)
+    best = None
+    best_score = 0
+    for cx in range(x_lo, x_hi, col_step):
+        widths = []
+        for y in range(y_lo, y_hi):
+            win_lo = max(0, cx - perp_win)
+            win_hi = min(W, cx + perp_win + 1)
+            row = binary[y, win_lo:win_hi] > 0
+            idx = cx - win_lo
+            if 0 <= idx < len(row) and row[idx]:
+                left = idx
+                while left > 0 and row[left - 1]:
+                    left -= 1
+                right = idx
+                while right < len(row) - 1 and row[right + 1]:
+                    right += 1
+                widths.append(right - left + 1)
+            else:
+                widths.append(0)
+        non_zero = [w for w in widths if w > 0]
+        if len(non_zero) < min_height:
+            continue
+        variance = max(non_zero) - min(non_zero)
+        if variance < min_variance:
+            continue
+        wobble_count = sum(1 for i in range(1, len(widths))
+                           if widths[i] > 0 and widths[i-1] > 0
+                           and abs(widths[i] - widths[i-1]) >= 2)
+        if wobble_count < min_wobble:
+            continue
+        score = variance * 2 + wobble_count
+        if score > best_score:
+            best_score = score
+            dark_ys = [y_lo + i for i, w in enumerate(widths) if w > 0]
+            best = (cx, (min(dark_ys) + max(dark_ys)) // 2)
+    return best
+
+
+def resolve_ct_template(template, anchor, binary):
+    """
+    CT seeds go RIGHT on two horizontal secondary wires above and below
+    the CT label. Primary detection: find the horizontal dark run at the
+    expected y offset. Seed placed at the middle of the run.
+    Returns a resolved template dict; seeds may be empty if detection fails.
+    """
+    cx, cy = anchor['cx'], anchor['cy']
+    bl = anchor['x']
+    bt = anchor['y']
+    br = bl + anchor['width']
+    bb = bt + anchor['height']
+    x_start = cx + template['search_dx'][0]
+    x_end   = cx + template['search_dx'][1]
+    min_run = template['min_wire_length']
+    tol = template['seed_y_tolerance']
+
+    seeds = {}
+    # Try each direction's expected y, with ±tol tolerance
+    for name, dy_base, sdir in (
+        ('up',   template['seed_dy_up'],   'right'),
+        ('down', template['seed_dy_down'], 'right'),
+    ):
+        run = None
+        for adj in range(-tol, tol + 1):
+            y = cy + dy_base + adj
+            run = _find_horizontal_wire_run(binary, y, x_start, x_end, min_run)
+            if run:
+                mid_x = (run[0] + run[1]) // 2
+                seeds[name] = (mid_x, y, sdir)
+                break
+
+    return {
+        'anchor':     (cx, cy),
+        'label_text': anchor['text'],
+        'orient':     anchor['orient'],
+        'box':        (bl, bt, br, bb),
+        'seeds':      seeds,
+    }
+
+
 def resolve_pe_busbar_template(template, anchor):
     """
     PE-busbar seeds anchor on a specific junction-dot position offset
@@ -511,7 +658,7 @@ def _xref_seed_id(text):
     return f'{prefix}_{safe}'
 
 
-def get_all_seeds(text_anchors):
+def get_all_seeds(text_anchors, binary=None):
     """
     Resolve every known template against the OCR anchors and return a flat
     dict {seed_name: (x, y, direction)}.
@@ -587,6 +734,18 @@ def get_all_seeds(text_anchors):
         for name, seed in tpl['seeds'].items():
             seeds[f'{instance_id}_{name}'] = seed
 
+    # CT (current transformer) secondary wires.
+    if binary is not None:
+        ct_counts = {}
+        for ct in find_anchors_by_regex(text_anchors, CT_TEMPLATE['label_regex']):
+            base_id = _ct_seed_id(ct['text'])
+            ct_counts[base_id] = ct_counts.get(base_id, 0) + 1
+            instance_id = (base_id if ct_counts[base_id] == 1
+                           else f'{base_id}__{ct_counts[base_id]}')
+            tpl = resolve_ct_template(CT_TEMPLATE, ct, binary)
+            for name, seed in tpl['seeds'].items():
+                seeds[f'{instance_id}_{name}'] = seed
+
     return seeds
 
 
@@ -620,4 +779,7 @@ def get_all_resolved_templates(text_anchors, binary=None, ch=None):
             shared_row_ys=shared_row_ys)))
     for pb in find_anchors_by_regex(text_anchors, PE_BUSBAR_TEMPLATE['label_regex']):
         out.append(('PE_BUSBAR', resolve_pe_busbar_template(PE_BUSBAR_TEMPLATE, pb)))
+    if binary is not None:
+        for ct in find_anchors_by_regex(text_anchors, CT_TEMPLATE['label_regex']):
+            out.append(('CT', resolve_ct_template(CT_TEMPLATE, ct, binary)))
     return out

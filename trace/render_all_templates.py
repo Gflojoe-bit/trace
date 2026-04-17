@@ -23,6 +23,7 @@ KIND_COLORS = {
     'TERM':      (  0, 165, 255),   # orange
     'PE':        (  0,  80, 180),   # dark orange/brown
     'PE_BUSBAR': (  0, 180, 255),   # light orange
+    'CT':        (200, 100, 255),   # pink/violet
 }
 
 DIR_VEC = {

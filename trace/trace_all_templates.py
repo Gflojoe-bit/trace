@@ -16,11 +16,11 @@ from templates import (
     load_text_anchors, find_anchors, find_anchors_by_prefix,
     find_anchors_by_regex, find_anchors_by_any_regex,
     resolve_template, resolve_xref_template, resolve_terminal_template,
-    resolve_pe_busbar_template,
+    resolve_pe_busbar_template, resolve_ct_template,
     find_shared_row_ys, _collect_terminal_like_anchors,
     CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
-    PE_TEMPLATE, PE_BUSBAR_TEMPLATE,
-    _xref_seed_id, _terminal_seed_id, _pe_seed_id,
+    PE_TEMPLATE, PE_BUSBAR_TEMPLATE, CT_TEMPLATE,
+    _xref_seed_id, _terminal_seed_id, _pe_seed_id, _ct_seed_id,
 )
 
 
@@ -52,6 +52,10 @@ PE_COLORS = {
     'down':  (0, 150, 255),
     'left':  (0, 150, 255),
     'right': (0, 150, 255),
+}
+CT_COLORS = {
+    'up':    (200, 100, 255),   # pink/violet
+    'down':  (200, 100, 255),
 }
 BRANCH_COLOR = (0, 255, 255)
 
@@ -221,6 +225,21 @@ def main():
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
                 allow_dashed=pe_allow_dashed))
 
+    # === CT trace ===
+    ct_results = []
+    ct_counts = {}
+    ct_allow_dashed = CT_TEMPLATE.get('allow_dashed', False)
+    for ct_anchor in find_anchors_by_regex(anchors, CT_TEMPLATE['label_regex']):
+        base_id = _ct_seed_id(ct_anchor['text'])
+        ct_counts[base_id] = ct_counts.get(base_id, 0) + 1
+        instance_id = (base_id if ct_counts[base_id] == 1
+                       else f'{base_id}__{ct_counts[base_id]}')
+        tpl = resolve_ct_template(CT_TEMPLATE, ct_anchor, binary)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            ct_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                allow_dashed=ct_allow_dashed))
+
     # === PE-busbar trace ===
     busbar_results = []
     busbar_counts = {}
@@ -242,6 +261,7 @@ def main():
     print_summary('TERM template', term_results)
     print_summary('PE template', pe_results)
     print_summary('PE-busbar template', busbar_results)
+    print_summary('CT template', ct_results)
 
     # === Render combined visualization ===
     vis = img.copy()
@@ -270,6 +290,10 @@ def main():
     for r in busbar_results:
         kind = r['label'].split('_')[-1]
         color = PE_COLORS.get(kind, (200, 200, 200))
+        draw_result(vis, r, color, 3)
+    for r in ct_results:
+        kind = r['label'].split('_')[-1]
+        color = CT_COLORS.get(kind, (200, 200, 200))
         draw_result(vis, r, color, 3)
 
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
