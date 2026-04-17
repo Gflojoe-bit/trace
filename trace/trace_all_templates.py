@@ -16,6 +16,7 @@ from templates import (
     load_text_anchors, find_anchors, find_anchors_by_prefix,
     find_anchors_by_regex, find_anchors_by_any_regex,
     resolve_template, resolve_xref_template, resolve_terminal_template,
+    find_shared_row_ys, _collect_terminal_like_anchors,
     CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE, PE_TEMPLATE,
     _xref_seed_id, _terminal_seed_id, _pe_seed_id,
 )
@@ -156,7 +157,10 @@ def main():
     ch = Crosshair()
 
     anchors = load_text_anchors(args.csv)
+    shared_rows = find_shared_row_ys(_collect_terminal_like_anchors(anchors))
     print(f'Image: {img.shape[1]}x{img.shape[0]}')
+    if shared_rows:
+        print(f'Shared rows (boundary/bus): {sorted(shared_rows)}')
 
     # === CB trace ===
     cb_results = []
@@ -195,7 +199,7 @@ def main():
         term_counts[base_id] = term_counts.get(base_id, 0) + 1
         instance_id = (base_id if term_counts[base_id] == 1
                        else f'{base_id}__{term_counts[base_id]}')
-        tpl = resolve_terminal_template(TERMINAL_TEMPLATE, tm_anchor, binary=binary, ch=ch)
+        tpl = resolve_terminal_template(TERMINAL_TEMPLATE, tm_anchor, binary=binary, ch=ch, shared_row_ys=shared_rows)
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             term_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}'))
@@ -209,7 +213,7 @@ def main():
         pe_counts[base_id] = pe_counts.get(base_id, 0) + 1
         instance_id = (base_id if pe_counts[base_id] == 1
                        else f'{base_id}__{pe_counts[base_id]}')
-        tpl = resolve_terminal_template(PE_TEMPLATE, pe_anchor, binary=binary, ch=ch)
+        tpl = resolve_terminal_template(PE_TEMPLATE, pe_anchor, binary=binary, ch=ch, shared_row_ys=shared_rows)
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             pe_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}',

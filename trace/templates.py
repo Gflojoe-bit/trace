@@ -166,6 +166,45 @@ def find_anchors_by_any_regex(anchors, patterns):
     return [a for a in anchors if any(rx.match(a['text']) for rx in compiled)]
 
 
+# Terminals that sit on the same horizontal row are usually mounted on
+# a shared boundary/bus. Horizontal seeds from any of them would ride
+# along the boundary and hit all the other terminals, so we only emit
+# vertical (up/down) seeds when an anchor lives on one of these rows.
+SHARED_ROW_TOL = 5        # anchors within ±5px are considered same-y
+SHARED_ROW_MIN_COUNT = 3  # 3+ anchors at same y → treat as boundary row
+
+
+def find_shared_row_ys(anchors, tol=SHARED_ROW_TOL, min_count=SHARED_ROW_MIN_COUNT):
+    """
+    Group anchors by y (within ±tol) and return the set of cy values
+    belonging to any group with at least `min_count` members.
+    These are the "boundary rows" — terminal labels sharing one of
+    these y values only get up/down seeds, not left/right.
+    """
+    sorted_anchors = sorted(anchors, key=lambda a: a['cy'])
+    shared = set()
+    current = []
+    for a in sorted_anchors:
+        if not current or a['cy'] - current[-1]['cy'] <= tol:
+            current.append(a)
+        else:
+            if len(current) >= min_count:
+                for x in current:
+                    shared.add(x['cy'])
+            current = [a]
+    if len(current) >= min_count:
+        for x in current:
+            shared.add(x['cy'])
+    return shared
+
+
+def _collect_terminal_like_anchors(anchors):
+    """All anchors that count toward shared-row detection: TERM + PE."""
+    term_matches = find_anchors_by_any_regex(anchors, TERMINAL_TEMPLATE['label_regexes'])
+    pe_matches   = find_anchors_by_regex(anchors, PE_TEMPLATE['label_regex'])
+    return term_matches + pe_matches
+
+
 # =============================================================================
 # Template resolution
 # =============================================================================
@@ -336,7 +375,8 @@ def snap_seed_to_wire(binary, sx, sy, direction, max_scan=25, perp_scan=15):
     return (sx, sy)
 
 
-def resolve_terminal_template(template, anchor, binary=None, ch=None):
+def resolve_terminal_template(template, anchor, binary=None, ch=None,
+                              shared_row_ys=None):
     """
     Terminal seeds go in all 4 directions. Strategy in preference order:
 
@@ -348,6 +388,10 @@ def resolve_terminal_template(template, anchor, binary=None, ch=None):
          bbox_margin as the seed position and snap each seed to the
          nearest narrow wire along its direction (snap_seed_to_wire).
       3. Otherwise (no binary), fall back to raw bbox-margin positions.
+
+    If `shared_row_ys` is provided and this anchor's cy is in it, the
+    anchor sits on a boundary/bus row shared with 3+ other terminals —
+    only up/down seeds are emitted (left/right would ride the boundary).
     """
     cx, cy = anchor['cx'], anchor['cy']
     bl = anchor['x']
@@ -384,13 +428,18 @@ def resolve_terminal_template(template, anchor, binary=None, ch=None):
         else:
             seeds = raw_seeds
 
+    on_shared_row = bool(shared_row_ys and cy in shared_row_ys)
+    if on_shared_row:
+        seeds = {k: v for k, v in seeds.items() if k in ('up', 'down')}
+
     return {
         'anchor':     (cx, cy),
         'label_text': anchor['text'],
         'orient':     anchor['orient'],
         'box':        (bl, bt, br, bb),
         'seeds':      seeds,
-        'dot_center': dot_center,   # None if no dot was found
+        'dot_center': dot_center,          # None if no dot was found
+        'on_shared_row': on_shared_row,    # True = suppressed horizontal seeds
     }
 
 
@@ -458,6 +507,9 @@ def get_all_seeds(text_anchors):
         for name, seed in tpl['seeds'].items():
             seeds[f'{instance_id}_{name}'] = seed
 
+    shared_row_ys = find_shared_row_ys(
+        _collect_terminal_like_anchors(text_anchors))
+
     # Terminal labels — small numeric or letter+digit tags.
     term_counts = {}
     for tm in find_anchors_by_any_regex(
@@ -466,7 +518,8 @@ def get_all_seeds(text_anchors):
         term_counts[base_id] = term_counts.get(base_id, 0) + 1
         instance_id = (base_id if term_counts[base_id] == 1
                        else f'{base_id}__{term_counts[base_id]}')
-        tpl = resolve_terminal_template(TERMINAL_TEMPLATE, tm)
+        tpl = resolve_terminal_template(
+            TERMINAL_TEMPLATE, tm, shared_row_ys=shared_row_ys)
         for name, seed in tpl['seeds'].items():
             seeds[f'{instance_id}_{name}'] = seed
 
@@ -478,7 +531,8 @@ def get_all_seeds(text_anchors):
         pe_counts[base_id] = pe_counts.get(base_id, 0) + 1
         instance_id = (base_id if pe_counts[base_id] == 1
                        else f'{base_id}__{pe_counts[base_id]}')
-        tpl = resolve_terminal_template(PE_TEMPLATE, pe)
+        tpl = resolve_terminal_template(
+            PE_TEMPLATE, pe, shared_row_ys=shared_row_ys)
         for name, seed in tpl['seeds'].items():
             seeds[f'{instance_id}_{name}'] = seed
 
@@ -495,6 +549,8 @@ def get_all_resolved_templates(text_anchors, binary=None, ch=None):
 
     Returns list of (kind, resolved_template) tuples.
     """
+    shared_row_ys = find_shared_row_ys(
+        _collect_terminal_like_anchors(text_anchors))
     out = []
     for cb in find_anchors(text_anchors, CB_TEMPLATE['label_text']):
         out.append(('CB', resolve_template(CB_TEMPLATE, cb)))
@@ -505,8 +561,10 @@ def get_all_resolved_templates(text_anchors, binary=None, ch=None):
     for tm in find_anchors_by_any_regex(
             text_anchors, TERMINAL_TEMPLATE['label_regexes']):
         out.append(('TERM', resolve_terminal_template(
-            TERMINAL_TEMPLATE, tm, binary=binary, ch=ch)))
+            TERMINAL_TEMPLATE, tm, binary=binary, ch=ch,
+            shared_row_ys=shared_row_ys)))
     for pe in find_anchors_by_regex(text_anchors, PE_TEMPLATE['label_regex']):
         out.append(('PE', resolve_terminal_template(
-            PE_TEMPLATE, pe, binary=binary, ch=ch)))
+            PE_TEMPLATE, pe, binary=binary, ch=ch,
+            shared_row_ys=shared_row_ys)))
     return out
