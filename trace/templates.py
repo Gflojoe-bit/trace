@@ -287,7 +287,11 @@ def snap_seed_to_wire(binary, sx, sy, direction, max_scan=25, perp_scan=15):
             cluster = _find_connected_cluster(row, nx - lo)
             if cluster:
                 cl, cr = cluster
-                if cr - cl + 1 <= _SNAP_MAX_CLUSTER_WIDTH:
+                # Reject clusters that touch the window edge: they may
+                # extend further out and be wider than they appear.
+                touches_edge = (cl == 0) or (cr == len(row) - 1)
+                width = cr - cl + 1
+                if width <= _SNAP_MAX_CLUSTER_WIDTH and not touches_edge:
                     return (lo + (cl + cr) // 2, int(ny))
         else:          # horizontal travel → scan the vertical column
             lo = max(0, ny - perp_scan)
@@ -296,7 +300,9 @@ def snap_seed_to_wire(binary, sx, sy, direction, max_scan=25, perp_scan=15):
             cluster = _find_connected_cluster(col, ny - lo)
             if cluster:
                 cl, cr = cluster
-                if cr - cl + 1 <= _SNAP_MAX_CLUSTER_WIDTH:
+                touches_edge = (cl == 0) or (cr == len(col) - 1)
+                width = cr - cl + 1
+                if width <= _SNAP_MAX_CLUSTER_WIDTH and not touches_edge:
                     return (int(nx), lo + (cl + cr) // 2)
     return (sx, sy)
 
