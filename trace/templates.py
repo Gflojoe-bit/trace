@@ -93,6 +93,9 @@ TERMINAL_TEMPLATE = {
 PE_TEMPLATE = {
     'label_regex': r'^(PE|PE-busbar)$',
     'bbox_margin': 15,
+    # PE is the only template allowed to trace dashed ground wires.
+    # Passed through to trace_slope(..., allow_dashed=True).
+    'allow_dashed': True,
 }
 
 
