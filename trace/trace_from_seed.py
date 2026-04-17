@@ -71,14 +71,6 @@ WIRE_RADIUS = 7      # half-width of the locked scan window
 ARM_START = 14       # arm samples start at this distance from center
 ARM_END = 20         # and end at this distance
 
-# Dashed-wire mode (enabled per-seed via allow_dashed=True).
-# When the forward sensor is dark-count-zero at the current step, we
-# peek this many pixels further ahead. If any dark pixel is on the
-# wire line within that range, the wire is still "alive" (we're just
-# inside a dash-gap) — don't count this as a dead step. Sheet 101
-# dashes have gaps up to 115px, so 130 is a comfortable margin.
-DASHED_FWD_LOOKAHEAD = 130
-
 
 # =============================================================================
 # Locked sensor primitives
@@ -221,38 +213,6 @@ def detect_fuse_body(binary, cx, cy, orient, radius=25):
     return True
 
 
-def forward_dash_exists(binary, cx, cy, direction, max_dist=DASHED_FWD_LOOKAHEAD, scan=5):
-    """
-    Dashed-wire lookahead. Starting from (cx, cy) scan forward up to
-    max_dist pixels in `direction`. At each step peek a small perpendicular
-    window (± scan) for any dark pixel. Returns True if a dash is found
-    anywhere in the lookahead range.
-
-    Used only when `allow_dashed=True` and the normal forward sensor is
-    silent. If a dash exists within the lookahead, we're just inside a
-    dash-gap, not at wire end — don't count this as a dead step.
-    """
-    H, W = binary.shape
-    dx = DIR_DX[direction]
-    dy = DIR_DY[direction]
-    for d in range(ARM_END + 1, max_dist + 1):
-        nx = cx + dx * d
-        ny = cy + dy * d
-        if not (0 <= nx < W and 0 <= ny < H):
-            return False
-        if dy != 0:
-            lo = max(0, nx - scan)
-            hi = min(W, nx + scan + 1)
-            if np.any(binary[ny, lo:hi] > 0):
-                return True
-        else:
-            lo = max(0, ny - scan)
-            hi = min(H, ny + scan + 1)
-            if np.any(binary[lo:hi, nx] > 0):
-                return True
-    return False
-
-
 def locked_arm(binary, cx, cy, direction, arm_start=ARM_START, arm_end=ARM_END):
     """
     Sample an arm from (cx, cy) in `direction`. Count only dark pixels
@@ -298,16 +258,10 @@ def locked_arm(binary, cx, cy, direction, arm_start=ARM_START, arm_end=ARM_END):
 # Main trace function — same rules as trace_from_seed, new sensors
 # =============================================================================
 
-def trace_slope(binary, start_x, start_y, direction, ch, label='',
-                allow_dashed=False):
+def trace_slope(binary, start_x, start_y, direction, ch, label=''):
     """
     Slope-locked trace using locked_scan/locked_arm sensors.
     Returns (paths, events, branches).
-
-    allow_dashed: when True, the trace tolerates gaps in the wire up to
-      DASHED_MAX_GAP pixels before triggering forward-commit, and skips
-      the 100px probe_path stub-check at corners. This lets PE (ground)
-      seeds follow dashed ground wires. Other seeds should leave it False.
     """
     H, W = binary.shape
     x, y = float(start_x), float(start_y)
@@ -570,11 +524,8 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                     bx = ix + bdx * (DOT_RADIUS + 1)
                     by = iy + bdy * (DOT_RADIUS + 1)
                     if 0 <= bx < W and 0 <= by < H:
-                        if allow_dashed:
-                            is_real, probe_dist = True, 0
-                        else:
-                            is_real, probe_dist = probe_path(
-                                binary, bx, by, arm_dir, max_dist=100)
+                        is_real, probe_dist = probe_path(
+                            binary, bx, by, arm_dir, max_dist=100)
                         if not is_real:
                             events.append({
                                 'type': 'branch_discarded',
@@ -597,24 +548,12 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
         # Forward commit — but NOT while we're inside a bump or drift watch.
         # A blade looks like: bump (forward dies) → drift. If we commit
         # mid-bump, the bump never ends and the blade is missed.
-        #
-        # In allow_dashed mode, peek further ahead before counting this as
-        # a dead step. If a dash exists within DASHED_FWD_LOOKAHEAD, we're
-        # just inside a dash-gap — keep walking without committing.
         if fwd < 0.4 and not in_bump and not drift_watch:
-            dead_step = True
-            if allow_dashed and forward_dash_exists(
-                    binary, ix, iy, direction):
-                dead_step = False
-            if dead_step:
-                fwd_dead_count += 1
-                if fwd_dead_count >= FWD_COMMIT_STEPS and not committed:
-                    committed = True
-                    drift_positions = [(ix, iy)]
-                    max_left = max_right = 0.0
-            else:
-                if not committed:
-                    fwd_dead_count = 0
+            fwd_dead_count += 1
+            if fwd_dead_count >= FWD_COMMIT_STEPS and not committed:
+                committed = True
+                drift_positions = [(ix, iy)]
+                max_left = max_right = 0.0
         else:
             if not committed:
                 fwd_dead_count = 0
@@ -636,13 +575,7 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                     tdx, tdy = DIR_DX[turn], DIR_DY[turn]
                     px0 = ix + tdx * (CIRCLE_RADIUS + 1)
                     py0 = iy + tdy * (CIRCLE_RADIUS + 1)
-                    # Skip the 100px stub/dashed-line check when the seed
-                    # is allowed to follow dashed wires — otherwise PE's
-                    # corners would always be rejected as "stubs".
-                    if allow_dashed:
-                        is_real = True
-                    else:
-                        is_real, _ = probe_path(binary, px0, py0, turn, max_dist=100)
+                    is_real, probe_dist = probe_path(binary, px0, py0, turn, max_dist=100)
                     if not is_real:
                         events.append({'type': 'stub_end', 'x': ix, 'y': iy, 'step': step})
                         break
