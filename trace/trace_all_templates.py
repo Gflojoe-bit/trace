@@ -53,7 +53,7 @@ PE_COLORS = {
 BRANCH_COLOR = (0, 255, 255)
 
 
-def trace_one(binary, ch, sx, sy, sdir, label):
+def trace_one(binary, ch, sx, sy, sdir, label, allow_dashed=False):
     H, W = binary.shape
     if not (0 <= sx < W and 0 <= sy < H):
         # Seed landed outside the image — likely a label near a crop edge.
@@ -66,7 +66,8 @@ def trace_one(binary, ch, sx, sy, sdir, label):
             'branches': [],
         }
     cx, cy = find_center(binary, sx, sy, ORIENT[sdir])
-    paths, events, branches = trace_slope(binary, cx, cy, sdir, ch, label)
+    paths, events, branches = trace_slope(
+        binary, cx, cy, sdir, ch, label, allow_dashed=allow_dashed)
     return {
         'label': label,
         'seed':  (cx, cy),
@@ -202,6 +203,7 @@ def main():
     # === PE trace ===
     pe_results = []
     pe_counts = {}
+    pe_allow_dashed = PE_TEMPLATE.get('allow_dashed', False)
     for pe_anchor in find_anchors_by_regex(anchors, PE_TEMPLATE['label_regex']):
         base_id = _pe_seed_id(pe_anchor['text'])
         pe_counts[base_id] = pe_counts.get(base_id, 0) + 1
@@ -210,7 +212,8 @@ def main():
         tpl = resolve_terminal_template(PE_TEMPLATE, pe_anchor, binary=binary)
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             pe_results.append(trace_one(
-                binary, ch, sx, sy, sdir, f'{instance_id}_{name}'))
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                allow_dashed=pe_allow_dashed))
 
     print_summary('CB template', cb_results)
     print_summary('PB template', pb_results)
