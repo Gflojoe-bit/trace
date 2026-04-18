@@ -75,9 +75,11 @@ ARM_END = 20         # and end at this distance
 # When the forward sensor is dark-count-zero at the current step, we
 # peek this many pixels further ahead. If any dark pixel is on the
 # wire line within that range, the wire is still "alive" (we're just
-# inside a dash-gap) — don't count this as a dead step. Sheet 101
-# dashes have gaps up to 115px, so 130 is a comfortable margin.
-DASHED_FWD_LOOKAHEAD = 130
+# inside a dash-gap) — don't count this as a dead step. User measured
+# the largest real gap on a dashed wire to be ~40 px, so 50 gives
+# enough margin for normal dashes without leaping across unrelated
+# features (like a 20-px gap in a bus that hosts a ground symbol).
+DASHED_FWD_LOOKAHEAD = 40
 
 # Knife-switch pass-through — wire enters a switch symbol, has a gap
 # where the diagonal blade is drawn, then resumes on the other side.
