@@ -79,6 +79,17 @@ ARM_END = 20         # and end at this distance
 # dashes have gaps up to 115px, so 130 is a comfortable margin.
 DASHED_FWD_LOOKAHEAD = 130
 
+# Knife-switch pass-through — wire enters a switch symbol, has a gap
+# where the diagonal blade is drawn, then resumes on the other side.
+# Signature per the FDS1 trace on sheet 101:
+#   terminal pad (width ~14) → diagonal dark (short arms fire) →
+#   ~50-px gap (on_wire=False) → terminal pad → clean wire
+# Gap typically 30-70 px; we allow 20-80 for slack.
+KNIFE_SWITCH_GAP_MIN = 20
+KNIFE_SWITCH_GAP_MAX = 80
+KNIFE_SWITCH_RESUME_TOL = 10   # wire may resume up to this many px off-axis
+KNIFE_SWITCH_PERP_WIN = 10     # perpendicular tolerance when looking ahead
+
 
 # =============================================================================
 # Locked sensor primitives
@@ -219,6 +230,56 @@ def detect_fuse_body(binary, cx, cy, orient, radius=25):
     if not (8 <= left_off <= 20 and 8 <= right_off <= 20):
         return False
     return True
+
+
+def detect_knife_switch(binary, cx, cy, direction,
+                        gap_min=KNIFE_SWITCH_GAP_MIN,
+                        gap_max=KNIFE_SWITCH_GAP_MAX,
+                        perp_win=KNIFE_SWITCH_PERP_WIN):
+    """
+    When the forward sensor has died (wire appears to end), check whether
+    it's actually a knife-switch gap — a 20-80 px dead-zone followed by
+    the wire resuming on the same axis.
+
+    Starting from (cx, cy), walks forward in `direction` counting empty
+    rows/cols. Returns (resume_x, resume_y) — a point on the resumed wire
+    a few pixels past the gap — if the gap is in the switch size range
+    AND the wire resumes. Returns None otherwise.
+
+    perp_win controls how much perpendicular tolerance we give the scan
+    (wire may shift a few px sideways through the switch symbol).
+    """
+    H, W = binary.shape
+    dx = DIR_DX[direction]
+    dy = DIR_DY[direction]
+    gap_length = 0
+
+    for d in range(1, gap_max + 10 + 1):
+        nx = cx + dx * d
+        ny = cy + dy * d
+        if not (0 <= nx < W and 0 <= ny < H):
+            return None
+        if dy != 0:   # vertical travel → scan a horizontal row
+            lo = max(0, nx - perp_win)
+            hi = min(W, nx + perp_win + 1)
+            has_dark = bool(np.any(binary[ny, lo:hi] > 0))
+        else:          # horizontal travel → scan a vertical column
+            lo = max(0, ny - perp_win)
+            hi = min(H, ny + perp_win + 1)
+            has_dark = bool(np.any(binary[lo:hi, nx] > 0))
+
+        if not has_dark:
+            gap_length += 1
+            if gap_length > gap_max:
+                return None   # gap too long to be a switch
+        else:
+            if gap_length >= gap_min:
+                # Valid switch signature. Resume a few pixels into the
+                # wire so the tracer lands past any remaining diagonal.
+                return (nx + dx * 3, ny + dy * 3)
+            elif gap_length > 0:
+                return None   # gap too short
+    return None
 
 
 def forward_dash_exists(binary, cx, cy, direction, max_dist=DASHED_FWD_LOOKAHEAD, scan=5):
@@ -383,6 +444,10 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
     in_fuse = False
     fuse_start_step = 0
 
+    # Knife-switch pass-through state
+    in_switch = False
+    switch_exit_xy = None     # (x, y) of the wire resumption on the other side
+
     last_pos = (-1, -1)
     stall_count = 0
     for step in range(50000):
@@ -476,6 +541,47 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                     y += dy_s
                     continue
 
+        # === KNIFE-SWITCH PASS-THROUGH ===
+        # Entry is triggered ONLY by a blade event (see the drift-watch
+        # block further down). A blade event plus a valid gap+resume
+        # pattern equals "the wire crosses a knife switch, keep going".
+        # Speculative entry based on fwd dying + on_wire=False caught
+        # too many unrelated features (CT internals, MPM1 internals,
+        # etc.); we rely on the blade signature to confirm a real
+        # switch.
+
+        if in_switch:
+            # Have we reached (or passed) the exit point?
+            ex, ey = switch_exit_xy
+            past_exit = False
+            if direction == 'down':
+                past_exit = iy >= ey
+            elif direction == 'up':
+                past_exit = iy <= ey
+            elif direction == 'right':
+                past_exit = ix >= ex
+            elif direction == 'left':
+                past_exit = ix <= ex
+            if past_exit:
+                in_switch = False
+                switch_exit_xy = None
+                events.append({'type': 'switch_exit', 'x': ix, 'y': iy, 'step': step})
+                # Recenter on the resumed wire
+                if dark_center is not None:
+                    if orient == 'V':
+                        x = float(dark_center)
+                    else:
+                        y = float(dark_center)
+                committed = False
+                fwd_dead_count = 0
+                max_left = max_right = 0.0
+                width_samples = []
+            else:
+                # Plow forward through the gap
+                x += dx_s
+                y += dy_s
+                continue
+
         # Baseline update on clean wire
         if (not in_bump and not committed and 0 < width <= 8
                 and left_arm == 0 and right_arm == 0 and fwd >= 0.8):
@@ -508,7 +614,27 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                         'elapsed': elapsed,
                         'step': step,
                     })
-                    break
+                    # Blade signature reached — in practice these are
+                    # knife switches (e.g. FDS1). Try to pass through to
+                    # the wire on the other side of the switch gap. If a
+                    # gap+resume pattern is found within KNIFE_SWITCH_GAP_MAX
+                    # pixels ahead, enter switch-mode and keep tracing.
+                    # Otherwise stop here as before.
+                    resume = detect_knife_switch(binary, ix, iy, direction)
+                    if resume is not None:
+                        in_switch = True
+                        switch_exit_xy = resume
+                        events.append({
+                            'type': 'switch_enter',
+                            'x': ix, 'y': iy, 'step': step,
+                        })
+                        drift_watch = False
+                        in_bump = False
+                        fwd_dead_count = 0
+                        # Fall through to continue the step; the in_switch
+                        # branch above will handle forward motion next iter.
+                    else:
+                        break
 
         # === WIDTH BUMP DETECTION (labels + blade eligibility) ===
         if not in_dot and not committed:
