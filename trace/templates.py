@@ -677,86 +677,129 @@ _PERPS = {'up': ('left', 'right'), 'down': ('left', 'right'),
           'left': ('up', 'down'), 'right': ('up', 'down')}
 
 
+def _find_continuous_dark_line(binary, axis, scan_lo, scan_hi,
+                               span_lo, span_hi, min_run=40):
+    """
+    Search for a continuous dark line parallel to `axis`.
+
+    axis='V': scan each column in [scan_lo, scan_hi], find the column
+      with the longest continuous run of dark pixels in the y range
+      [span_lo, span_hi]. Returns the x of that column, or None.
+    axis='H': symmetric — scan each row, look at x range.
+
+    min_run: minimum continuous run required to accept the line.
+    """
+    H, W = binary.shape
+    best_pos = None
+    best_run = min_run - 1
+    if axis == 'V':
+        scan_lo = max(0, scan_lo); scan_hi = min(W, scan_hi)
+        span_lo = max(0, span_lo); span_hi = min(H, span_hi)
+        for x in range(scan_lo, scan_hi):
+            col = binary[span_lo:span_hi, x] > 0
+            run = 0
+            longest = 0
+            for v in col:
+                if v:
+                    run += 1
+                    if run > longest:
+                        longest = run
+                else:
+                    run = 0
+            if longest > best_run:
+                best_run = longest
+                best_pos = x
+    else:   # 'H'
+        scan_lo = max(0, scan_lo); scan_hi = min(H, scan_hi)
+        span_lo = max(0, span_lo); span_hi = min(W, span_hi)
+        for y in range(scan_lo, scan_hi):
+            row = binary[y, span_lo:span_hi] > 0
+            run = 0
+            longest = 0
+            for v in row:
+                if v:
+                    run += 1
+                    if run > longest:
+                        longest = run
+                else:
+                    run = 0
+            if longest > best_run:
+                best_run = longest
+                best_pos = y
+    return best_pos
+
+
 def resolve_pe_wire_label_template(template, anchor, binary=None):
     """
-    PE-suffix wire-label seeds. Scans outward from the bbox in up to 4
-    directions looking for the nearest narrow wire. The first hit gives
-    us the wire's location AND axis — the wire runs perpendicular to the
-    scan direction. Two seeds are placed at the snapped wire position,
-    one tracing each way along the wire's axis.
+    PE-suffix wire-label seeds. The label's own orientation dictates
+    the wire's axis: a vertical label sits beside a vertical wire, a
+    horizontal label sits above a horizontal wire. Place TWO seeds at
+    a single point on the wire, one tracing each way along the wire's
+    axis.
 
-    Example (10HTR1PE, vertical label):
-      scan DOWN from below-bbox → find horizontal dashed wire → two
-      seeds on the wire, one going LEFT, one going RIGHT.
+    Vertical label:
+      Find the column inside/near the bbox with the longest continuous
+      vertical dark run. Seeds at (that column, bbox.cy) direction
+      up and down.
 
-    Example (-Q1:PE, vertical label with vertical leader to the right):
-      scan DOWN first (may or may not hit) → scan RIGHT → find the
-      vertical solid wire → two seeds, one going UP, one going DOWN.
+    Horizontal label:
+      Symmetric — find the row with the longest horizontal run. Seeds
+      at (bbox.cx, that row) direction left and right.
 
-    If `binary` isn't provided, falls back to a pair of seeds just
-    outside the bbox in the first scan direction.
+    If `binary` isn't provided or no line is found, falls back to a
+    pair of seeds on the label's axis at the bbox center.
     """
     cx, cy = anchor['cx'], anchor['cy']
     bl = anchor['x']
     bt = anchor['y']
     br = bl + anchor['width']
     bb = bt + anchor['height']
+    is_vertical = (anchor['orient'] == 'vertical')
     margin = template['bbox_margin']
-    max_scan = template['snap_max_scan']
-    scan_order = template['scan_order']
 
-    # Raw entry points per direction — just outside the bbox edge
-    entries = {
-        'up':    (cx, bt - margin),
-        'down':  (cx, bb + margin),
-        'left':  (bl - margin, cy),
-        'right': (br + margin, cy),
-    }
-
-    wire_axis = None        # 'H' if wire is horizontal, 'V' if vertical
-    wire_pos = None         # (x, y) on the wire
+    wire_pos = None
+    wire_axis = None
 
     if binary is not None:
-        for scan_dir in scan_order:
-            sx, sy = entries[scan_dir]
-            snapped = snap_seed_to_wire(binary, sx, sy, scan_dir,
-                                        max_scan=max_scan)
-            # snap returns unchanged if no wire found; detect that
-            if snapped != (sx, sy):
-                wire_pos = snapped
-                wire_axis = 'H' if scan_dir in ('up', 'down') else 'V'
-                break
+        if is_vertical:
+            # Wire runs vertically. Look across the bbox width + margin on
+            # each side for the column with the strongest vertical run.
+            best_x = _find_continuous_dark_line(
+                binary, axis='V',
+                scan_lo=bl - margin, scan_hi=br + margin + 1,
+                span_lo=bt - margin, span_hi=bb + margin + 1,
+                min_run=40,
+            )
+            if best_x is not None:
+                wire_pos = (best_x, cy)
+                wire_axis = 'V'
+        else:
+            # Horizontal label. Wire runs horizontally.
+            best_y = _find_continuous_dark_line(
+                binary, axis='H',
+                scan_lo=bt - margin, scan_hi=bb + margin + 1,
+                span_lo=bl - margin, span_hi=br + margin + 1,
+                min_run=40,
+            )
+            if best_y is not None:
+                wire_pos = (cx, best_y)
+                wire_axis = 'H'
 
     if wire_pos is None:
-        # Couldn't find a wire — fall back to bbox-edge pair in scan_order[0]
-        first_dir = scan_order[0]
-        entry = entries[first_dir]
-        perps = _PERPS[first_dir]
-        seeds = {
-            perps[0]: (entry[0], entry[1], perps[0]),
-            perps[1]: (entry[0], entry[1], perps[1]),
-        }
-        return {
-            'anchor':     (cx, cy),
-            'label_text': anchor['text'],
-            'orient':     anchor['orient'],
-            'box':        (bl, bt, br, bb),
-            'seeds':      seeds,
-            'wire_pos':   None,
-            'wire_axis':  None,
-        }
+        # Fallback — seeds at bbox center on the label's axis
+        wire_pos = (cx, cy)
+        wire_axis = 'V' if is_vertical else 'H'
 
-    # Two seeds at the wire position, one each way along the wire axis
     wx, wy = wire_pos
-    if wire_axis == 'H':
-        seeds = {
-            'left':  (wx, wy, 'left'),
-            'right': (wx, wy, 'right'),
-        }
-    else:   # V
+    if wire_axis == 'V':
         seeds = {
             'up':   (wx, wy, 'up'),
             'down': (wx, wy, 'down'),
+        }
+    else:
+        seeds = {
+            'left':  (wx, wy, 'left'),
+            'right': (wx, wy, 'right'),
         }
     return {
         'anchor':     (cx, cy),
