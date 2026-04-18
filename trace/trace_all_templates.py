@@ -60,7 +60,7 @@ CT_COLORS = {
 BRANCH_COLOR = (0, 255, 255)
 
 
-def trace_one(binary, ch, sx, sy, sdir, label, allow_dashed=False):
+def trace_one(binary, ch, sx, sy, sdir, label, allow_dashed=False, short_arm=False):
     H, W = binary.shape
     if not (0 <= sx < W and 0 <= sy < H):
         # Seed landed outside the image — likely a label near a crop edge.
@@ -74,7 +74,8 @@ def trace_one(binary, ch, sx, sy, sdir, label, allow_dashed=False):
         }
     cx, cy = find_center(binary, sx, sy, ORIENT[sdir])
     paths, events, branches = trace_slope(
-        binary, cx, cy, sdir, ch, label, allow_dashed=allow_dashed)
+        binary, cx, cy, sdir, ch, label,
+        allow_dashed=allow_dashed, short_arm=short_arm)
     return {
         'label': label,
         'seed':  (cx, cy),
@@ -229,6 +230,7 @@ def main():
     ct_results = []
     ct_counts = {}
     ct_allow_dashed = CT_TEMPLATE.get('allow_dashed', False)
+    ct_short_arm    = CT_TEMPLATE.get('short_arm',    False)
     for ct_anchor in find_anchors_by_regex(anchors, CT_TEMPLATE['label_regex']):
         base_id = _ct_seed_id(ct_anchor['text'])
         ct_counts[base_id] = ct_counts.get(base_id, 0) + 1
@@ -238,7 +240,8 @@ def main():
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             ct_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
-                allow_dashed=ct_allow_dashed))
+                allow_dashed=ct_allow_dashed,
+                short_arm=ct_short_arm))
 
     # === PE-busbar trace ===
     busbar_results = []

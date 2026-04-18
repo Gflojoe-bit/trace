@@ -299,7 +299,7 @@ def locked_arm(binary, cx, cy, direction, arm_start=ARM_START, arm_end=ARM_END):
 # =============================================================================
 
 def trace_slope(binary, start_x, start_y, direction, ch, label='',
-                allow_dashed=False):
+                allow_dashed=False, short_arm=False):
     """
     Slope-locked trace using locked_scan/locked_arm sensors.
     Returns (paths, events, branches).
@@ -308,6 +308,12 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
       DASHED_MAX_GAP pixels before triggering forward-commit, and skips
       the 100px probe_path stub-check at corners. This lets PE (ground)
       seeds follow dashed ground wires. Other seeds should leave it False.
+
+    short_arm: when True, a supplementary close-range arm sensor (3-10 px
+      perpendicular) runs alongside the normal arm (14-20 px). This lets
+      CT-style traces detect corners whose perpendicular wire sits closer
+      than the 14 px arm dead-zone. Risks false corners on other traces
+      (picks up component bodies, labels, coils) so opt-in per seed.
     """
     H, W = binary.shape
     x, y = float(start_x), float(start_y)
@@ -348,6 +354,7 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
     fwd_dead_count = 0
     committed = False
     max_left = max_right = 0.0
+    max_left_pos = max_right_pos = None   # where each peak was recorded
     drift_positions = []
     in_dot = False
     dot_arms_seen = set()
@@ -410,6 +417,16 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
         right_ratio, _, _ = locked_arm(binary, ix, iy, p2)
         left_arm = left_ratio
         right_arm = right_ratio
+
+        # Short-range perpendicular arms — opt-in per trace (short_arm=True)
+        # for traces whose expected corner has a close perpendicular wire.
+        if short_arm:
+            sl, _, _ = locked_arm(binary, ix, iy, p1, arm_start=3, arm_end=10)
+            sr, _, _ = locked_arm(binary, ix, iy, p2, arm_start=3, arm_end=10)
+            if sl > left_arm:
+                left_arm = sl
+            if sr > right_arm:
+                right_arm = sr
 
         # Dot + circle still use the original Crosshair (they're connected by design)
         dot_val = ch.dot_fill(binary, ix, iy)
@@ -552,6 +569,24 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
         else:
             clean_steps = 0
 
+        # Peak-arm tracking — only for opt-in short_arm traces (CTs).
+        # Standard traces keep their old behavior (arms tracked only
+        # when committed) to avoid regressions on blade/T_terminate
+        # detection that rely on committed-window arm accumulation.
+        if short_arm:
+            if clean_steps >= 25:
+                max_left = 0.0
+                max_right = 0.0
+                max_left_pos = None
+                max_right_pos = None
+            else:
+                if left_arm > max_left:
+                    max_left = left_arm
+                    max_left_pos = (ix, iy)
+                if right_arm > max_right:
+                    max_right = right_arm
+                    max_right_pos = (ix, iy)
+
         # === DOT JUNCTION ===
         if dot_val >= DOT_FILL_THRESHOLD and ch.is_real_dot(binary, ix, iy):
             if not in_dot:
@@ -620,8 +655,16 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                 fwd_dead_count = 0
 
         if committed:
-            max_left = max(max_left, left_arm)
-            max_right = max(max_right, right_arm)
+            if not short_arm:
+                # Legacy behavior: track arm peaks only while committed.
+                # Positions update alongside values so non-short_arm traces
+                # still have peak_pos available when a corner fires.
+                if left_arm > max_left:
+                    max_left = left_arm
+                    max_left_pos = (ix, iy)
+                if right_arm > max_right:
+                    max_right = right_arm
+                    max_right_pos = (ix, iy)
             drift_positions.append((ix, iy))
             if circle < 0.05 or not on_wire:
                 dx_drift = (abs(drift_positions[-1][0] - drift_positions[0][0])
@@ -633,9 +676,17 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                     break
                 if hl or hr:
                     turn = p1 if max_left >= max_right else p2
+                    # Pivot re-seed from where the arm ACTUALLY fired
+                    # (often a few steps back), not from current pos
+                    # which may have walked past the corner.
+                    peak_pos = max_left_pos if max_left >= max_right else max_right_pos
+                    if peak_pos is not None:
+                        pix, piy = peak_pos
+                    else:
+                        pix, piy = ix, iy
                     tdx, tdy = DIR_DX[turn], DIR_DY[turn]
-                    px0 = ix + tdx * (CIRCLE_RADIUS + 1)
-                    py0 = iy + tdy * (CIRCLE_RADIUS + 1)
+                    px0 = pix + tdx * (CIRCLE_RADIUS + 1)
+                    py0 = piy + tdy * (CIRCLE_RADIUS + 1)
                     # Skip the 100px stub/dashed-line check when the seed
                     # is allowed to follow dashed wires — otherwise PE's
                     # corners would always be rejected as "stubs".
@@ -644,17 +695,18 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                     else:
                         is_real, _ = probe_path(binary, px0, py0, turn, max_dist=100)
                     if not is_real:
-                        events.append({'type': 'stub_end', 'x': ix, 'y': iy, 'step': step})
+                        events.append({'type': 'stub_end', 'x': pix, 'y': piy, 'step': step})
                         break
-                    events.append({'type': 'corner', 'x': ix, 'y': iy, 'turn': turn, 'step': step})
+                    events.append({'type': 'corner', 'x': pix, 'y': piy, 'turn': turn, 'step': step})
                     # Re-seed using locked_scan in new orientation.
-                    # Walk forward until we find a CLEAN wire cluster (width ~6)
-                    # at a cluster center — not the old wire's body (width 15+).
+                    # Walk forward from the arm-peak position (where the
+                    # corner actually was), not from the current position
+                    # which may be several steps past the turn.
                     new_orient = ORIENT[turn]
                     found = False
                     for d in range(1, 40):
-                        sx2 = ix + tdx * d
-                        sy2 = iy + tdy * d
+                        sx2 = pix + tdx * d
+                        sy2 = piy + tdy * d
                         if not (0 <= sx2 < W and 0 <= sy2 < H):
                             continue
                         loc2 = locked_scan(binary, sx2, sy2, new_orient, wire_radius=15)

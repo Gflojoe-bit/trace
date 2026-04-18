@@ -133,6 +133,10 @@ CT_TEMPLATE = {
     'search_dx': (100, 400),      # x range to scan for wire (right of label)
     'min_wire_length': 30,        # min horizontal run length to call it a wire
     'allow_dashed': False,
+    'short_arm': True,            # short-range arm (3-10 px perp) catches
+                                  # close corners, e.g. CT secondary meeting
+                                  # a bus only 6-8 px away — outside the
+                                  # default 14-px arm dead-zone.
 }
 
 
