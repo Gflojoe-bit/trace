@@ -17,10 +17,12 @@ from templates import (
     find_anchors_by_regex, find_anchors_by_any_regex,
     resolve_template, resolve_xref_template, resolve_terminal_template,
     resolve_pe_busbar_template, resolve_ct_template,
+    resolve_pe_wire_label_template,
     find_shared_row_ys, _collect_terminal_like_anchors,
     CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
-    PE_TEMPLATE, PE_BUSBAR_TEMPLATE, CT_TEMPLATE,
+    PE_TEMPLATE, PE_BUSBAR_TEMPLATE, CT_TEMPLATE, PE_WIRE_LABEL_TEMPLATE,
     _xref_seed_id, _terminal_seed_id, _pe_seed_id, _ct_seed_id,
+    _pe_wire_seed_id,
 )
 
 
@@ -258,12 +260,30 @@ def main():
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
                 allow_dashed=busbar_allow_dashed))
 
+    # === PE-wire-label trace (10HTR1PE, -Q1:PE, etc.) ===
+    pew_results = []
+    pew_counts = {}
+    pew_allow_dashed = PE_WIRE_LABEL_TEMPLATE.get('allow_dashed', False)
+    for pew_anchor in find_anchors_by_regex(
+            anchors, PE_WIRE_LABEL_TEMPLATE['label_regex']):
+        base_id = _pe_wire_seed_id(pew_anchor['text'])
+        pew_counts[base_id] = pew_counts.get(base_id, 0) + 1
+        instance_id = (base_id if pew_counts[base_id] == 1
+                       else f'{base_id}__{pew_counts[base_id]}')
+        tpl = resolve_pe_wire_label_template(
+            PE_WIRE_LABEL_TEMPLATE, pew_anchor, binary=binary)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            pew_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                allow_dashed=pew_allow_dashed))
+
     print_summary('CB template', cb_results)
     print_summary('PB template', pb_results)
     print_summary('XREF template', xref_results)
     print_summary('TERM template', term_results)
     print_summary('PE template', pe_results)
     print_summary('PE-busbar template', busbar_results)
+    print_summary('PE-wire-label template', pew_results)
     print_summary('CT template', ct_results)
 
     # === Render combined visualization ===
@@ -294,6 +314,10 @@ def main():
         kind = r['label'].split('_')[-1]
         color = PE_COLORS.get(kind, (200, 200, 200))
         draw_result(vis, r, color, 3)
+    for r in pew_results:
+        # Slightly different shade to distinguish wire-label traces from
+        # terminal PE traces.
+        draw_result(vis, r, (50, 200, 255), 3)
     for r in ct_results:
         kind = r['label'].split('_')[-1]
         color = CT_COLORS.get(kind, (200, 200, 200))

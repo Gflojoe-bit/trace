@@ -111,6 +111,28 @@ PE_BUSBAR_TEMPLATE = {
     'allow_dashed': True,
 }
 
+# Wire labels ending in PE (e.g. 10HTR1PE, -Q1:PE). Unlike plain PE
+# terminals or PE-busbar, these sit NEXT TO the ground wire they name —
+# not at a dot. The wire may be solid (vertical, to the side of the
+# label) or dashed (horizontal, below the label).
+#
+# Detection: scan outward from the label bbox in up to 4 directions to
+# find the nearest narrow wire. The first hit determines the wire's
+# axis (scanning down/up finds a horizontal wire; scanning left/right
+# finds a vertical wire). Place TWO seeds at the snapped wire position,
+# one tracing each direction along the wire's axis.
+PE_WIRE_LABEL_TEMPLATE = {
+    'label_regex': r'^(?!PE$|PE-busbar$)[A-Za-z0-9\-:]+PE$',
+    'bbox_margin':   22,   # start the scan well past text residue
+                           # (serifs, periods, tail strokes near the bbox edge)
+    'snap_max_scan': 80,
+    # When scanning for the nearest wire, try these directions in order.
+    # Bias toward "down" and "right" because in standard layouts the
+    # label sits above/left of its wire.
+    'scan_order':    ('down', 'right', 'up', 'left'),
+    'allow_dashed':  True,
+}
+
 # Current transformers (CTs). Each -CT* label has two horizontal
 # secondary wires (K/k outputs) at consistent y-offsets from the label
 # center — one above (dy=-25), one below (dy=+22). Seeds go on those
@@ -497,6 +519,12 @@ def _ct_seed_id(text):
     return re.sub(r'[^A-Za-z0-9]', '_', text).lstrip('_')
 
 
+def _pe_wire_seed_id(text):
+    """Turn '10HTR1PE' → 'PEW_10HTR1PE'; '-Q1:PE' → 'PEW_Q1_PE'."""
+    safe = re.sub(r'[^A-Za-z0-9]', '_', text).strip('_')
+    return f'PEW_{safe}'
+
+
 def _find_horizontal_wire_run(binary, y, x_start, x_end, min_run):
     """First horizontal dark run ≥ min_run pixels within [x_start, x_end]
     at row y. Returns (run_start_x, run_end_x) or None."""
@@ -645,6 +673,103 @@ def resolve_pe_busbar_template(template, anchor):
     }
 
 
+_PERPS = {'up': ('left', 'right'), 'down': ('left', 'right'),
+          'left': ('up', 'down'), 'right': ('up', 'down')}
+
+
+def resolve_pe_wire_label_template(template, anchor, binary=None):
+    """
+    PE-suffix wire-label seeds. Scans outward from the bbox in up to 4
+    directions looking for the nearest narrow wire. The first hit gives
+    us the wire's location AND axis — the wire runs perpendicular to the
+    scan direction. Two seeds are placed at the snapped wire position,
+    one tracing each way along the wire's axis.
+
+    Example (10HTR1PE, vertical label):
+      scan DOWN from below-bbox → find horizontal dashed wire → two
+      seeds on the wire, one going LEFT, one going RIGHT.
+
+    Example (-Q1:PE, vertical label with vertical leader to the right):
+      scan DOWN first (may or may not hit) → scan RIGHT → find the
+      vertical solid wire → two seeds, one going UP, one going DOWN.
+
+    If `binary` isn't provided, falls back to a pair of seeds just
+    outside the bbox in the first scan direction.
+    """
+    cx, cy = anchor['cx'], anchor['cy']
+    bl = anchor['x']
+    bt = anchor['y']
+    br = bl + anchor['width']
+    bb = bt + anchor['height']
+    margin = template['bbox_margin']
+    max_scan = template['snap_max_scan']
+    scan_order = template['scan_order']
+
+    # Raw entry points per direction — just outside the bbox edge
+    entries = {
+        'up':    (cx, bt - margin),
+        'down':  (cx, bb + margin),
+        'left':  (bl - margin, cy),
+        'right': (br + margin, cy),
+    }
+
+    wire_axis = None        # 'H' if wire is horizontal, 'V' if vertical
+    wire_pos = None         # (x, y) on the wire
+
+    if binary is not None:
+        for scan_dir in scan_order:
+            sx, sy = entries[scan_dir]
+            snapped = snap_seed_to_wire(binary, sx, sy, scan_dir,
+                                        max_scan=max_scan)
+            # snap returns unchanged if no wire found; detect that
+            if snapped != (sx, sy):
+                wire_pos = snapped
+                wire_axis = 'H' if scan_dir in ('up', 'down') else 'V'
+                break
+
+    if wire_pos is None:
+        # Couldn't find a wire — fall back to bbox-edge pair in scan_order[0]
+        first_dir = scan_order[0]
+        entry = entries[first_dir]
+        perps = _PERPS[first_dir]
+        seeds = {
+            perps[0]: (entry[0], entry[1], perps[0]),
+            perps[1]: (entry[0], entry[1], perps[1]),
+        }
+        return {
+            'anchor':     (cx, cy),
+            'label_text': anchor['text'],
+            'orient':     anchor['orient'],
+            'box':        (bl, bt, br, bb),
+            'seeds':      seeds,
+            'wire_pos':   None,
+            'wire_axis':  None,
+        }
+
+    # Two seeds at the wire position, one each way along the wire axis
+    wx, wy = wire_pos
+    if wire_axis == 'H':
+        seeds = {
+            'left':  (wx, wy, 'left'),
+            'right': (wx, wy, 'right'),
+        }
+    else:   # V
+        seeds = {
+            'up':   (wx, wy, 'up'),
+            'down': (wx, wy, 'down'),
+        }
+    return {
+        'anchor':     (cx, cy),
+        'label_text': anchor['text'],
+        'orient':     anchor['orient'],
+        'box':        (bl, bt, br, bb),
+        'seeds':      seeds,
+        'wire_pos':   wire_pos,
+        'wire_axis':  wire_axis,
+    }
+
+
+
 def _xref_seed_id(text):
     """Turn '=61/33.3' → 'XR_61_33_3', '/102.3' → 'XR_same_102_3'."""
     # Strip leading = or /
@@ -750,6 +875,20 @@ def get_all_seeds(text_anchors, binary=None):
             for name, seed in tpl['seeds'].items():
                 seeds[f'{instance_id}_{name}'] = seed
 
+    # PE-suffix wire labels (e.g. 10HTR1PE, -Q1:PE). 2 seeds each, one
+    # in each direction along the detected wire's axis.
+    pew_counts = {}
+    for pe_w in find_anchors_by_regex(
+            text_anchors, PE_WIRE_LABEL_TEMPLATE['label_regex']):
+        base_id = _pe_wire_seed_id(pe_w['text'])
+        pew_counts[base_id] = pew_counts.get(base_id, 0) + 1
+        instance_id = (base_id if pew_counts[base_id] == 1
+                       else f'{base_id}__{pew_counts[base_id]}')
+        tpl = resolve_pe_wire_label_template(
+            PE_WIRE_LABEL_TEMPLATE, pe_w, binary=binary)
+        for name, seed in tpl['seeds'].items():
+            seeds[f'{instance_id}_{name}'] = seed
+
     return seeds
 
 
@@ -783,6 +922,10 @@ def get_all_resolved_templates(text_anchors, binary=None, ch=None):
             shared_row_ys=shared_row_ys)))
     for pb in find_anchors_by_regex(text_anchors, PE_BUSBAR_TEMPLATE['label_regex']):
         out.append(('PE_BUSBAR', resolve_pe_busbar_template(PE_BUSBAR_TEMPLATE, pb)))
+    for pew in find_anchors_by_regex(
+            text_anchors, PE_WIRE_LABEL_TEMPLATE['label_regex']):
+        out.append(('PE_WIRE_LABEL', resolve_pe_wire_label_template(
+            PE_WIRE_LABEL_TEMPLATE, pew, binary=binary)))
     if binary is not None:
         for ct in find_anchors_by_regex(text_anchors, CT_TEMPLATE['label_regex']):
             out.append(('CT', resolve_ct_template(CT_TEMPLATE, ct, binary)))
