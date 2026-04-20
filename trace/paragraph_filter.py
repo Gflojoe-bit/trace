@@ -36,6 +36,17 @@ Split rules applied in order:
     consecutive glyphs along the reading axis exceeds the threshold,
     split at that gap. Data-measured threshold of 50 px at 500 DPI.
 
+  Rule H  SPLIT_WIRELABEL_CROSSREF
+    Paragraph contains a '/' followed by a sheet-like cross-ref
+    number (\d+\.\d+) and has content before the '/'.  Splits the
+    wire label from the trailing cross-ref so each becomes its own
+    anchor.  Works for two token shapes:
+      ['Q1', ':', '2', '/', '101.5']    -> ['Q1', ':', '2'] + ['/', '101.5']
+      ['-Q1', ':', 'PE', '/101.4']       -> ['-Q1', ':', 'PE'] + ['/101.4']
+    Guards: does not fire on paragraphs starting with '=' (those are
+    cross-refs handled by rules A/B), and requires the tail to match
+    the sheet cross-ref format.
+
   Rule C  FUZZ_CORRECT_OCR_ERRORS
     After splitting, correct single-character OCR errors against
     known label sets (phases, voltage inputs, locations). A token
@@ -347,6 +358,64 @@ def split_decimal_tail(para: Dict, detections: List[Dict],
     )
 
 
+SHEET_REF_TAIL_RE = re.compile(r"^\d+\.\d+$")
+SLASH_CROSSREF_TOKEN_RE = re.compile(r"^/\d+\.\d+$")
+
+
+def split_wirelabel_crossref(para: Dict, detections: List[Dict]
+                             ) -> Tuple[Optional[List[List[str]]],
+                                        Optional[List[List[Dict]]]]:
+    """Rule H: split a wire label glued to a sheet cross-ref.
+
+    Covers the '<wire label> / <sheet>.<area>' pattern where the '/'
+    may appear as its own token or be glued to the digits:
+        ['Q1', ':', '2', '/', '101.5']     -> 'Q1:2'   + '/101.5'
+        ['-Q1', ':', 'PE', '/101.4']        -> '-Q1:PE' + '/101.4'
+
+    Guards:
+      - Paragraph must not start with '=' (those are cross-refs
+        handled by Rules A/B).
+      - Tail after '/' must match the sheet cross-ref format
+        (digits.digits), so specs like '4160V3PHASE/60Hz' and
+        '3/0AWG' stay intact.
+      - Head must be non-empty (standalone '/101.5' is not split).
+
+    Returns (groups, per_group_glyphs=None). Caller performs the
+    standard word-to-glyph match to build tight sub-bboxes.
+    """
+    words = para.get("words", [])
+    if len(words) < 2:
+        return None, None
+    if words[0] == "=":
+        return None, None
+
+    split_idx = None
+    for i, w in enumerate(words):
+        if i == 0:
+            continue
+        if w == "/" and i + 1 < len(words):
+            if SHEET_REF_TAIL_RE.match(words[i + 1]):
+                split_idx = i
+                break
+        if SLASH_CROSSREF_TOKEN_RE.match(w):
+            split_idx = i
+            break
+
+    if split_idx is None or split_idx == 0:
+        return None, None
+
+    head_words = words[:split_idx]
+    tail_words = words[split_idx:]
+    if not head_words:
+        return None, None
+
+    # Return None for per_group_glyphs — the caller will run standard
+    # word-to-glyph matching against the detections inside the
+    # paragraph bbox.  Both glyph shapes are handled cleanly there:
+    # '/' as its own glyph, or '/101.5' as one glyph.
+    return [head_words, tail_words], None
+
+
 def split_digit_groups(para: Dict, detections: List[Dict],
                        threshold: int) -> Tuple[
                            Optional[List[List[str]]], Optional[List[List[Dict]]]]:
@@ -486,6 +555,13 @@ def apply_filter(paragraphs: List[Dict], detections: List[Dict],
             if g_groups is not None:
                 groups, per_group_glyphs = g_groups, g_glyphs
                 rule = "G"
+
+        # Rule H — wire label + sheet cross-ref (non-'=' paragraphs)
+        if len(groups) == 1:
+            h_groups, h_glyphs = split_wirelabel_crossref(p, detections)
+            if h_groups is not None:
+                groups, per_group_glyphs = h_groups, h_glyphs
+                rule = "H"
 
         # Rule F — pure-digit gap split
         if len(groups) == 1:
