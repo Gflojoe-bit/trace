@@ -236,20 +236,37 @@ def match_words_to_groups(groups: List[List[str]], candidates: List[Dict]
 
 def find_crossref_end(words: List[str], sections: Set[str]) -> Optional[int]:
     """Index of first word after a leading =<section>/<digits>(.<digits>)?
-    cross-ref pattern, or None if the words don't start with one."""
+    cross-ref pattern, or None if the words don't start with one.
+
+    Two accepted shapes after the section:
+      - '/<digits>'           (dense cross-ref, e.g. =11/1.3)
+      - '-<tag>'              (variant cross-ref, e.g. =61-D50)
+
+    Bare '=<section>+<anything>' (section+location compound) or
+    '=<section>' alone is NOT a cross-ref — returns None so Rule B
+    does not wrongly split these apart.
+    """
     if len(words) < 2 or words[0] != "=":
         return None
     if not words[1].isdigit() or f"={words[1]}" not in sections:
         return None
     i = 2
+    # Shape 1: '/' + clean digits (+ optional '.digits').  If the
+    # tail word contains cruft (trailing dash, glued label, etc.),
+    # return None so Rule G gets to handle it instead — Rule G can
+    # walk character-by-character and split '7.10-' into '7.1' + '0-'.
     if i < len(words) and words[i] == "/":
         i += 1
         if i < len(words) and re.match(r"^\d+(?:\.\d+)*$", words[i]):
-            i += 1
+            return i + 1
+        # '/' present but tail word isn't clean digits — let Rule G try.
+        return None
+    # Shape 2: '-' + tag (e.g. '=61-D50')
     if i < len(words) and words[i] == "-":
         if i + 1 < len(words):
-            i += 2
-    return i
+            return i + 2
+    # Neither shape matched — not a cross-ref start
+    return None
 
 
 def split_by_rules(words: List[str], sections: Set[str]
@@ -517,111 +534,143 @@ def _fuzz_correct_paragraph(p: Dict, known_phases: Set[str],
     return True
 
 
+def _try_all_rules(p: Dict, detections: List[Dict], sections: Set[str],
+                   digit_gap_threshold: int
+                   ) -> Tuple[Optional[List[List[str]]], Optional[str],
+                              Optional[List[List[Dict]]]]:
+    """Try each split rule on paragraph p in priority order.
+    Returns (groups, rule_name, per_group_glyphs) on the first fire,
+    or (None, None, None) if no rule fires."""
+    words = p.get("words", [])
+
+    # Rules A and B (word-level splits, no glyph info needed)
+    groups, rule = split_by_rules(words, sections)
+    if len(groups) > 1:
+        return groups, rule, None
+
+    # Rule G — multi-decimal tail
+    g_groups, g_glyphs = split_decimal_tail(p, detections, sections)
+    if g_groups is not None:
+        return g_groups, "G", g_glyphs
+
+    # Rule H — wire label + sheet cross-ref
+    h_groups, h_glyphs = split_wirelabel_crossref(p, detections)
+    if h_groups is not None:
+        return h_groups, "H", h_glyphs
+
+    # Rule F — pure-digit gap split
+    f_groups, f_glyphs = split_digit_groups(p, detections, digit_gap_threshold)
+    if f_groups is not None:
+        return f_groups, "F", f_glyphs
+
+    return None, None, None
+
+
+def _split_recursively(p: Dict, detections: List[Dict], sections: Set[str],
+                       digit_gap_threshold: int,
+                       depth: int = 0, max_depth: int = 10
+                       ) -> List[Dict]:
+    """Apply split rules to p, then recurse into each sub-paragraph.
+
+    Keeps splitting until no rule fires or max_depth is reached.
+    This is what lets Rule G run on sub-groups produced by Rule A
+    (e.g. '=11/2.20=11/2.20' -> two '=11/2.20' -> each becomes
+    '=11/2.2' + '0').
+    """
+    if depth >= max_depth:
+        # Safety guard; in practice rules strictly shrink the input
+        return [{**p, "rule": p.get("rule", ""),
+                 "tight": p.get("tight", False)}]
+
+    groups, rule, per_group_glyphs = _try_all_rules(
+        p, detections, sections, digit_gap_threshold
+    )
+
+    if groups is None:
+        # No rule fired — return p with defaults filled in
+        unchanged = {**p}
+        unchanged.setdefault("rule", "")
+        unchanged.setdefault("tight", False)
+        return [unchanged]
+
+    # A rule fired — build sub-paragraphs
+    if per_group_glyphs is None:
+        candidates = words_inside_paragraph(detections, p)
+        per_group_glyphs = match_words_to_groups(groups, candidates)
+
+    result = []
+    for group_idx, (group, glyphs) in enumerate(zip(groups, per_group_glyphs)):
+        bbox = compute_sub_bbox(glyphs)
+        if bbox is None:
+            # Fallback — evenly divide the parent bbox along the major axis
+            n = len(groups)
+            frac_h = p["height"] // n
+            bbox = (p["x"], p["y"] + group_idx * frac_h, p["width"], frac_h)
+            tight = False
+        else:
+            tight = True
+        x, y, w, h = bbox
+
+        sub_p = {
+            "text_nospace": "".join(group),
+            "text_joined": " ".join(group),
+            "words": group,
+            "word_count": len(group),
+            "x": x, "y": y, "width": w, "height": h,
+            "orientation": "vertical" if h > w * 2 else "horizontal",
+            "rule": rule,
+            "tight": tight,
+        }
+
+        # Recurse — try to split this sub-paragraph further
+        result.extend(_split_recursively(
+            sub_p, detections, sections, digit_gap_threshold,
+            depth=depth + 1, max_depth=max_depth
+        ))
+
+    return result
+
+
 def apply_filter(paragraphs: List[Dict], detections: List[Dict],
                  sections: Set[str],
                  locations: Optional[Set[str]] = None,
                  digit_gap_threshold: int = DEFAULT_DIGIT_GAP_THRESHOLD_PX
                  ) -> List[Dict]:
-    """Apply all split rules to the paragraph list.
+    """Apply all split rules to the paragraph list, recursively.
+
+    Rules are applied in priority order (A, B, G, H, F), and whenever
+    a rule fires it is tried again on each resulting sub-paragraph.
+    This ensures e.g. Rule G cleans up '2.20' tails left behind by
+    Rule A splits.  Rule C (fuzz correction) runs as a final pass on
+    every surviving paragraph.
 
     Returns a new list of filtered paragraphs. Each entry has the
     standard paragraph fields (text_nospace, text_joined, words,
     x, y, width, height, orientation) plus:
       - origin_idx : index into the original paragraph list
-      - sub_idx    : 0 for unchanged, 0..N for splits
-      - rule       : '', 'A', 'B', 'F', or 'G'
+      - sub_idx    : 0..N serial within an origin
+      - rule       : '' if unchanged, else the last rule that split
+                     this sub-paragraph (A/B/F/G/H)
       - tight      : True if bbox came from glyph detections
       - fuzz_corrections : list of {index, original, corrected} entries
                            if Rule C corrected any tokens
 
     Args:
-        locations: Known location codes (e.g. '+MHI', '+GDW'); used by
-            Rule C fuzz correction.  Pass the set from load_glossary().
-            If None, Rule C runs only against built-in phase and
-            voltage label sets.
+        locations: Known location codes; used by Rule C fuzz correction.
     """
     known_locations = locations or set()
 
     out = []
-
     for orig_idx, p in enumerate(paragraphs):
-        words = p.get("words", [])
-        groups, rule = split_by_rules(words, sections)
-        per_group_glyphs = None
-
-        # Rule G — multi-decimal tail
-        if len(groups) == 1:
-            g_groups, g_glyphs = split_decimal_tail(p, detections, sections)
-            if g_groups is not None:
-                groups, per_group_glyphs = g_groups, g_glyphs
-                rule = "G"
-
-        # Rule H — wire label + sheet cross-ref (non-'=' paragraphs)
-        if len(groups) == 1:
-            h_groups, h_glyphs = split_wirelabel_crossref(p, detections)
-            if h_groups is not None:
-                groups, per_group_glyphs = h_groups, h_glyphs
-                rule = "H"
-
-        # Rule F — pure-digit gap split
-        if len(groups) == 1:
-            f_groups, f_glyphs = split_digit_groups(
-                p, detections, digit_gap_threshold
-            )
-            if f_groups is not None:
-                groups, per_group_glyphs = f_groups, f_glyphs
-                rule = "F"
-
-        if len(groups) == 1:
-            # Unchanged — pass through
-            out.append({
-                **p,
-                "origin_idx": orig_idx,
-                "sub_idx": 0,
-                "rule": "",
-                "tight": False,
-            })
-            continue
-
-        # Split occurred — compute tight sub-bboxes
-        if per_group_glyphs is None:
-            candidates = words_inside_paragraph(detections, p)
-            per_group_glyphs = match_words_to_groups(groups, candidates)
-
-        for sub_idx, (group, glyphs) in enumerate(zip(groups, per_group_glyphs)):
-            bbox = compute_sub_bbox(glyphs)
-            if bbox is None:
-                # Fallback — fraction of the original paragraph
-                n = len(groups)
-                frac_h = p["height"] // n
-                bbox = (p["x"], p["y"] + sub_idx * frac_h, p["width"], frac_h)
-                tight = False
-            else:
-                tight = True
-            x, y, w, h = bbox
-
-            text_nospace = "".join(group)
-            text_joined = " ".join(group)
-            orientation = "vertical" if h > w * 2 else "horizontal"
-
-            out.append({
-                "text_nospace": text_nospace,
-                "text_joined": text_joined,
-                "words": group,
-                "word_count": len(group),
-                "x": x,
-                "y": y,
-                "width": w,
-                "height": h,
-                "orientation": orientation,
-                "origin_idx": orig_idx,
-                "sub_idx": sub_idx,
-                "rule": rule,
-                "tight": tight,
-            })
+        sub_paragraphs = _split_recursively(
+            p, detections, sections, digit_gap_threshold
+        )
+        for sub_idx, sub_p in enumerate(sub_paragraphs):
+            sub_p["origin_idx"] = orig_idx
+            sub_p["sub_idx"] = sub_idx
+            out.append(sub_p)
 
     # Rule C — fuzz-correct OCR errors against known label sets.
-    # Runs after splits so corrections apply to sub-paragraphs too.
     for p in out:
         _fuzz_correct_paragraph(
             p,
