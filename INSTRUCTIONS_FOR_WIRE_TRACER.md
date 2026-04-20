@@ -47,7 +47,7 @@ Key columns for anchor loading:
 | `width, height`     | Bbox dimensions                                      |
 | `center_x, center_y`| Precomputed bbox center                              |
 | `orientation`       | `horizontal` or `vertical`                           |
-| `rule`              | `''` if unchanged, `A/B/F/G` if split                |
+| `rule`              | `''` if unchanged, `A/B/F/G/H` if split              |
 | `tight`             | `True` if bbox came from glyph detections            |
 | `fuzz_corrected`    | Semicolon-separated list of `orig->fixed` (Rule C)   |
 
@@ -112,6 +112,24 @@ tracer ever needs to split these, talk to the merge branch first.
 ### Digit-only terminal groups are split
 `15161718` becomes four separate anchors (`15`, `16`, `17`, `18`), each
 with a tight bbox.  `56` becomes two (`5`, `6`).
+
+### Wire label + sheet cross-ref are split (Rule H)
+When a wire label sits next to a sheet cross-ref and Google Vision
+glues them into one paragraph, Rule H splits them into two anchors
+using tight glyph bboxes.  Example patterns on sheet 102:
+
+  'Q1:2/101.5'      -> 'Q1:2'   + '/101.5'
+  '-Q1:PE/101.4'    -> '-Q1:PE' + '/101.4'
+  '10-120V:6/103.1' -> '10-120V:6' + '/103.1'
+
+The cross-ref tail keeps its leading '/' so it matches the same
+format as standalone cross-refs ('/101.4', '/101.5' elsewhere on the
+sheet).  Works for both vertical ('Q1:2/101.5' at top of sheet where
+wire heads down) and horizontal ('10-120V:6/103.1') layouts.
+
+Guards: paragraphs starting with '=' (cross-refs) are never split
+this way, and tails must match '\d+\.\d+' — so specs like
+'4160V3PHASE/60Hz' and '3/0AWG' stay intact.
 
 ### OCR character substitutions auto-corrected (Rule C)
 Google Vision makes a handful of single-character substitution errors
@@ -200,9 +218,11 @@ page).  Tell the merge branch and we'll add it.
 
 ## Branch state on `claude/friendly-mendel`
 
-10 commits, last one `225d719`:
+12 commits, last one `cfbc7e2`:
 
 ```
+cfbc7e2  Add Rule H — split wire label glued to sheet cross-ref
+d9fd98f  Update wire-tracer instructions for Rule C + missing-label gaps
 225d719  Add Rule C — fuzz-correct OCR errors against known label sets
 616744a  Add INSTRUCTIONS_FOR_WIRE_TRACER.md
 765a454  Save clean cropped schematic PNG per page for downstream tracers
@@ -217,13 +237,14 @@ e910bd3  Add paragraph_filter module with split rules A, B, F, G
 
 Not pushed — stays local per current policy.
 
-## Regression verified (post-Rule C)
+## Current filtered counts (post-Rule H)
 
-- Sheet 101: 169 paragraphs (unchanged)
-- Sheet 102: 208 paragraphs (unchanged)
-- Sheet 103: 110 paragraphs (unchanged)
-- Split events (Rules A/B/F/G): all 7 still fire on the same origin
-  indices with the same rule names
-- All 20 canonical anchors present in `text_nospace` or as substrings
-  of compound identifiers
-- Rule C mutations: 3 total (all on sheet 101, all verified)
+- Sheet 101: 169 paragraphs (7 splits: 3A, 2B, 2F, 0G, 0H, 3 Rule C corrections)
+- Sheet 102: 211 paragraphs (3 splits: 0A, 0B, 0F, 0G, 3H, 0 C corrections)
+- Sheet 103: 110 paragraphs (no splits)
+
+## Regression status
+
+All existing rules continue to fire on the same paragraphs they did
+before Rule H was added. Rule H is purely additive and only touches
+paragraphs that start with non-'=' characters.
