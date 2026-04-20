@@ -271,7 +271,8 @@ def main():
         instance_id = (base_id if pew_counts[base_id] == 1
                        else f'{base_id}__{pew_counts[base_id]}')
         tpl = resolve_pe_wire_label_template(
-            PE_WIRE_LABEL_TEMPLATE, pew_anchor, binary=binary)
+            PE_WIRE_LABEL_TEMPLATE, pew_anchor, binary=binary,
+            shared_row_ys=shared_rows)
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             pew_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}',

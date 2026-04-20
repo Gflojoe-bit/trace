@@ -729,7 +729,8 @@ def _find_continuous_dark_line(binary, axis, scan_lo, scan_hi,
     return best_pos
 
 
-def resolve_pe_wire_label_template(template, anchor, binary=None):
+def resolve_pe_wire_label_template(template, anchor, binary=None,
+                                   shared_row_ys=None):
     """
     PE-suffix wire-label seeds. The label's own orientation dictates
     the wire's axis: a vertical label sits beside a vertical wire, a
@@ -748,14 +749,47 @@ def resolve_pe_wire_label_template(template, anchor, binary=None):
 
     If `binary` isn't provided or no line is found, falls back to a
     pair of seeds on the label's axis at the bbox center.
+
+    Shared-row suppression: if the anchor is a horizontal-oriented
+    label whose bbox overlaps a terminal-strip shared row, emit no
+    seeds. These are almost always OCR concatenations like `1PE` → `IPE`
+    where the real label is a plain `PE` terminal on the strip; seeding
+    horizontally along the strip would ride the boundary across every
+    terminal on it. The PE_TEMPLATE entry for the real PE terminal
+    still fires on these rows and provides the correct up/down seeds.
+    Vertical labels are unaffected.
     """
     cx, cy = anchor['cx'], anchor['cy']
     bl = anchor['x']
     bt = anchor['y']
     br = bl + anchor['width']
     bb = bt + anchor['height']
-    is_vertical = (anchor['orient'] == 'vertical')
+    w = anchor['width']
+    h = anchor['height']
+    # Trust the bbox shape over the OCR `orient` field: Google Vision
+    # occasionally mislabels tall narrow labels like `-Q1:PE` as
+    # horizontal. A bbox that's ≥1.3× taller than wide is vertical no
+    # matter what the CSV says.
+    is_vertical = (anchor['orient'] == 'vertical') or (h >= w * 1.3)
     margin = template['bbox_margin']
+
+    # Rule: a horizontal-oriented PE-suffix label whose bbox overlaps a
+    # terminal-strip shared row is almost certainly an OCR concatenation
+    # (e.g. `1PE` read as `IPE`) sitting on the rail. Don't seed it —
+    # the companion PE_TEMPLATE entry handles the real PE terminal.
+    if (not is_vertical) and shared_row_ys:
+        if any(bt <= sy <= bb for sy in shared_row_ys):
+            return {
+                'anchor':     (cx, cy),
+                'label_text': anchor['text'],
+                'orient':     anchor['orient'],
+                'box':        (bl, bt, br, bb),
+                'seeds':      {},
+                'wire_pos':   None,
+                'wire_axis':  None,
+                'on_shared_row': True,
+                'suppressed':    'horizontal_label_on_shared_row',
+            }
 
     wire_pos = None
     wire_axis = None
@@ -968,7 +1002,8 @@ def get_all_resolved_templates(text_anchors, binary=None, ch=None):
     for pew in find_anchors_by_regex(
             text_anchors, PE_WIRE_LABEL_TEMPLATE['label_regex']):
         out.append(('PE_WIRE_LABEL', resolve_pe_wire_label_template(
-            PE_WIRE_LABEL_TEMPLATE, pew, binary=binary)))
+            PE_WIRE_LABEL_TEMPLATE, pew, binary=binary,
+            shared_row_ys=shared_row_ys)))
     if binary is not None:
         for ct in find_anchors_by_regex(text_anchors, CT_TEMPLATE['label_regex']):
             out.append(('CT', resolve_ct_template(CT_TEMPLATE, ct, binary)))
