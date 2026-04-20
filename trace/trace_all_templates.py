@@ -194,7 +194,7 @@ def main():
         xref_counts[base_id] = xref_counts.get(base_id, 0) + 1
         instance_id = (base_id if xref_counts[base_id] == 1
                        else f'{base_id}__{xref_counts[base_id]}')
-        tpl = resolve_xref_template(XREF_TEMPLATE, xr_anchor)
+        tpl = resolve_xref_template(XREF_TEMPLATE, xr_anchor, binary=binary)
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             xref_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}'))

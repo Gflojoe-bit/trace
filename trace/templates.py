@@ -284,11 +284,21 @@ def resolve_template(template, anchor):
     }
 
 
-def resolve_xref_template(template, anchor):
+def resolve_xref_template(template, anchor, binary=None):
     """
-    Xref seeds are bbox-relative, not fixed-offset. Seed positions come
-    from the label's own bounding box and orientation. Always generates
-    both sides — empty sides will dead-end quickly in the tracer.
+    Xref seeds are bbox-relative. Seed positions come from the label's
+    own bounding box and orientation. Always generates both sides —
+    empty sides dead-end quickly in the tracer.
+
+    If `binary` is provided, the seed's across-axis position (x for
+    vertical labels, y for horizontal) is SNAPPED to the actual wire
+    using `_find_continuous_dark_line`: scan within the bbox ± margin
+    for the strongest dark line parallel to the seed direction. This
+    matters on tightly-bundled cross-refs (like BUS 1) where the bbox
+    center is often 2-5 px off the real wire column and the default
+    seed lands on empty space.
+
+    Falls back to bbox center if no strong line is found.
     """
     cx, cy = anchor['cx'], anchor['cy']
     bl = anchor['x']
@@ -296,15 +306,63 @@ def resolve_xref_template(template, anchor):
     br = bl + anchor['width']
     bb = bt + anchor['height']
     margin = template['bbox_margin']
+
     if anchor['orient'] == 'horizontal':
+        seed_y = cy
+        top_x = bl - margin
+        bot_x = br + margin
+        if binary is not None:
+            best_y = _find_continuous_dark_line(
+                binary, axis='H',
+                scan_lo=bt - margin, scan_hi=bb + margin + 1,
+                span_lo=bl - margin, span_hi=br + margin + 1,
+                min_run=40,
+            )
+            if best_y is not None:
+                seed_y = best_y
         seeds = {
-            'left':  (bl - margin, cy, 'left'),
-            'right': (br + margin, cy, 'right'),
+            'left':  (top_x, seed_y, 'left'),
+            'right': (bot_x, seed_y, 'right'),
         }
     else:   # vertical
+        top_x = cx
+        bot_x = cx
+        top_y = bt - margin
+        bot_y = bb + margin
+        if binary is not None:
+            # Scan ABOVE the bbox for the top seed's wire column.
+            # The wire behind the label itself is hidden by letter
+            # strokes, so scanning inside the bbox finds no
+            # continuous run. Look in a strip above the bbox where
+            # the wire is clean.
+            above_x = _find_continuous_dark_line(
+                binary, axis='V',
+                scan_lo=bl - margin, scan_hi=br + margin + 1,
+                span_lo=bt - 120, span_hi=bt - 5,
+                min_run=40,
+            )
+            if above_x is not None:
+                top_x = above_x
+                clean_top = _walk_to_clean_seed(binary, above_x,
+                                                top_y, 'up')
+                if clean_top is not None:
+                    top_y = clean_top
+            # Symmetric scan BELOW the bbox for the bottom seed.
+            below_x = _find_continuous_dark_line(
+                binary, axis='V',
+                scan_lo=bl - margin, scan_hi=br + margin + 1,
+                span_lo=bb + 5, span_hi=bb + 120,
+                min_run=40,
+            )
+            if below_x is not None:
+                bot_x = below_x
+                clean_bot = _walk_to_clean_seed(binary, below_x,
+                                                bot_y, 'down')
+                if clean_bot is not None:
+                    bot_y = clean_bot
         seeds = {
-            'top':    (cx, bt - margin, 'up'),
-            'bottom': (cx, bb + margin, 'down'),
+            'top':    (top_x, top_y, 'up'),
+            'bottom': (bot_x, bot_y, 'down'),
         }
     return {
         'anchor':     (cx, cy),
@@ -729,6 +787,47 @@ def _find_continuous_dark_line(binary, axis, scan_lo, scan_hi,
     return best_pos
 
 
+def _walk_to_clean_seed(binary, wire_x, start_y, direction,
+                        clear_half_width=15, max_steps=250):
+    """
+    Walk along a vertical wire at column `wire_x` starting from `start_y`
+    moving in `direction` ('up' or 'down'), until a y is found where the
+    columns within [wire_x - clear_half_width, wire_x + clear_half_width]
+    are empty *except* for a narrow wire stripe centered on wire_x.
+
+    Returns the first clean y on the wire, or None if no clean spot is
+    found within max_steps. Used by XREF seed placement to avoid landing
+    inside an overlapping neighbor label bbox where letter strokes
+    adjacent to the wire will confuse the tracer's width sensor.
+    """
+    H, W = binary.shape
+    step = -1 if direction == 'up' else 1
+    lo = max(0, wire_x - clear_half_width)
+    hi = min(W, wire_x + clear_half_width + 1)
+    # How thick a wire stripe to permit at wire_x: up to 5 px either side.
+    wire_stripe_lo = max(0, wire_x - 5)
+    wire_stripe_hi = min(W, wire_x + 6)
+    y = start_y
+    for _ in range(max_steps):
+        if not (0 <= y < H):
+            return None
+        # wire must be dark at this y
+        if not binary[y, wire_x] > 0:
+            y += step
+            continue
+        row = binary[y, lo:hi] > 0
+        # Darkness only in wire stripe — no adjacent label strokes
+        darkness = row.nonzero()[0]
+        if len(darkness):
+            leftmost = lo + int(darkness.min())
+            rightmost = lo + int(darkness.max())
+            if (leftmost >= wire_stripe_lo and
+                rightmost < wire_stripe_hi):
+                return y
+        y += step
+    return None
+
+
 def resolve_pe_wire_label_template(template, anchor, binary=None,
                                    shared_row_ys=None):
     """
@@ -896,7 +995,7 @@ def get_all_seeds(text_anchors, binary=None):
         xref_counts[base_id] = xref_counts.get(base_id, 0) + 1
         instance_id = (base_id if xref_counts[base_id] == 1
                        else f'{base_id}__{xref_counts[base_id]}')
-        tpl = resolve_xref_template(XREF_TEMPLATE, xr)
+        tpl = resolve_xref_template(XREF_TEMPLATE, xr, binary=binary)
         for name, seed in tpl['seeds'].items():
             seeds[f'{instance_id}_{name}'] = seed
 
@@ -987,7 +1086,7 @@ def get_all_resolved_templates(text_anchors, binary=None, ch=None):
     for pb in find_anchors_by_prefix(text_anchors, PB_TEMPLATE['label_prefix']):
         out.append(('PB', resolve_template(PB_TEMPLATE, pb)))
     for xr in find_anchors_by_regex(text_anchors, XREF_TEMPLATE['label_regex']):
-        out.append(('XREF', resolve_xref_template(XREF_TEMPLATE, xr)))
+        out.append(('XREF', resolve_xref_template(XREF_TEMPLATE, xr, binary=binary)))
     for tm in find_anchors_by_any_regex(
             text_anchors, TERMINAL_TEMPLATE['label_regexes']):
         out.append(('TERM', resolve_terminal_template(
