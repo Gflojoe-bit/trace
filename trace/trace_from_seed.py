@@ -579,7 +579,7 @@ def follow_diagonal(binary, ix, iy, direction):
 # =============================================================================
 
 def trace_slope(binary, start_x, start_y, direction, ch, label='',
-                allow_dashed=False, short_arm=False):
+                allow_dashed=False, short_arm=False, mute_zones=None):
     """
     Slope-locked trace using locked_scan/locked_arm sensors.
     Returns (paths, events, branches).
@@ -594,7 +594,17 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
       CT-style traces detect corners whose perpendicular wire sits closer
       than the 14 px arm dead-zone. Risks false corners on other traces
       (picks up component bodies, labels, coils) so opt-in per seed.
+
+    mute_zones: optional list of (x_lo, x_hi, y_lo, y_hi) rectangles.
+      When the walking position falls inside any zone, corner and dot
+      event emission is suppressed. Used to silence false-positive
+      width-bumps from letter strokes inside dense-label regions.
+      Outside the zones the trace behaves normally. The trace still
+      walks forward on its locked slope through the zone; this does
+      not change dead_end, T_terminate, diagonal, fuse, or blade
+      detection.
     """
+    mute_zones = mute_zones or []
     H, W = binary.shape
     x, y = float(start_x), float(start_y)
     orient = ORIENT[direction]
@@ -683,6 +693,15 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
         if not (0 <= ix < W and 0 <= iy < H):
             events.append({'type': 'boundary', 'step': step})
             break
+
+        # Density-zone mute: true when (ix,iy) is inside any dense
+        # label region.  Corners and dot-junction events are suppressed
+        # here because width-bumps and fills inside text zones are
+        # almost always letter strokes from neighbour labels, not real
+        # wire features.  Forward commit, dead_end, diagonal, fuse and
+        # blade detection all still operate normally.
+        muted = any(xl <= ix <= xh and yl <= iy <= yh
+                    for (xl, xh, yl, yh) in mute_zones)
 
         # === SENSORS ===
         loc = locked_scan(binary, ix, iy, orient, wire_radius=WIRE_RADIUS)
@@ -933,7 +952,9 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                     max_right_pos = (ix, iy)
 
         # === DOT JUNCTION ===
-        if dot_val >= DOT_FILL_THRESHOLD and ch.is_real_dot(binary, ix, iy):
+        if (not muted
+                and dot_val >= DOT_FILL_THRESHOLD
+                and ch.is_real_dot(binary, ix, iy)):
             if not in_dot:
                 in_dot = True
                 dot_arms_seen = set()
@@ -1019,6 +1040,16 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                 if hl and hr:
                     events.append({'type': 'T_terminate', 'x': ix, 'y': iy, 'step': step})
                     break
+                if muted:
+                    # In a dense-label zone: ignore arm fires. Reset
+                    # accumulators so the next outside-zone step starts
+                    # fresh, then plow forward on locked slope.
+                    max_left = max_right = 0.0
+                    max_left_pos = max_right_pos = None
+                    drift_positions = []
+                    fwd_dead_count = 0
+                    x += slope; x += dx_s; y += dy_s
+                    continue
                 if hl or hr:
                     turn = p1 if max_left >= max_right else p2
                     # Pivot re-seed from where the arm ACTUALLY fired

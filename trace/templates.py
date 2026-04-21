@@ -265,6 +265,55 @@ def _collect_terminal_like_anchors(anchors):
     return term_matches + pe_matches
 
 
+def find_dense_label_zones(anchors, min_count=6, min_x_span=400,
+                           y_tol=5, y_padding=8):
+    """
+    Detect regions where vertical-orientation labels cluster densely
+    along a common y.  Each detected zone is a rectangle in image
+    space; a trace whose current position falls inside a zone will
+    have corner and dot event detection muted, because width-bumps and
+    dot-fills in dense text areas are almost always caused by letter
+    strokes from neighbour labels, not real wire features.
+
+    A cluster qualifies as a zone when:
+      - at least `min_count` vertical-orientation anchors share the
+        same `cy` within ±`y_tol` px
+      - the cluster spans at least `min_x_span` px in x
+
+    The zone rectangle covers the union of the member anchors' bboxes
+    in x and y, padded by `y_padding` above and below.
+
+    Returns a list of (x_lo, x_hi, y_lo, y_hi) tuples.  Empty list if
+    nothing qualifies.
+    """
+    vertical = [a for a in anchors if a.get('orient') == 'vertical']
+    if not vertical:
+        return []
+    sorted_by_cy = sorted(vertical, key=lambda a: a['cy'])
+    clusters = []
+    current = []
+    for a in sorted_by_cy:
+        if not current or a['cy'] - current[-1]['cy'] <= y_tol:
+            current.append(a)
+        else:
+            if len(current) >= min_count:
+                clusters.append(current)
+            current = [a]
+    if len(current) >= min_count:
+        clusters.append(current)
+
+    zones = []
+    for members in clusters:
+        xs_lo = min(m['x'] for m in members)
+        xs_hi = max(m['x'] + m['width'] for m in members)
+        if (xs_hi - xs_lo) < min_x_span:
+            continue
+        ys_lo = min(m['y'] for m in members) - y_padding
+        ys_hi = max(m['y'] + m['height'] for m in members) + y_padding
+        zones.append((xs_lo, xs_hi, ys_lo, ys_hi))
+    return zones
+
+
 # =============================================================================
 # Template resolution
 # =============================================================================

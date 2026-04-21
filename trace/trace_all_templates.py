@@ -19,6 +19,7 @@ from templates import (
     resolve_pe_busbar_template, resolve_ct_template,
     resolve_pe_wire_label_template,
     find_shared_row_ys, _collect_terminal_like_anchors,
+    find_dense_label_zones,
     CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
     PE_TEMPLATE, PE_BUSBAR_TEMPLATE, CT_TEMPLATE, PE_WIRE_LABEL_TEMPLATE,
     _xref_seed_id, _terminal_seed_id, _pe_seed_id, _ct_seed_id,
@@ -62,7 +63,8 @@ CT_COLORS = {
 BRANCH_COLOR = (0, 255, 255)
 
 
-def trace_one(binary, ch, sx, sy, sdir, label, allow_dashed=False, short_arm=False):
+def trace_one(binary, ch, sx, sy, sdir, label,
+              allow_dashed=False, short_arm=False, mute_zones=None):
     H, W = binary.shape
     if not (0 <= sx < W and 0 <= sy < H):
         # Seed landed outside the image — likely a label near a crop edge.
@@ -77,7 +79,8 @@ def trace_one(binary, ch, sx, sy, sdir, label, allow_dashed=False, short_arm=Fal
     cx, cy = find_center(binary, sx, sy, ORIENT[sdir])
     paths, events, branches = trace_slope(
         binary, cx, cy, sdir, ch, label,
-        allow_dashed=allow_dashed, short_arm=short_arm)
+        allow_dashed=allow_dashed, short_arm=short_arm,
+        mute_zones=mute_zones)
     return {
         'label': label,
         'seed':  (cx, cy),
@@ -167,16 +170,22 @@ def main():
 
     anchors = load_text_anchors(args.csv)
     shared_rows = find_shared_row_ys(_collect_terminal_like_anchors(anchors))
+    mute_zones = find_dense_label_zones(anchors)
     print(f'Image: {img.shape[1]}x{img.shape[0]}')
     if shared_rows:
         print(f'Shared rows (boundary/bus): {sorted(shared_rows)}')
+    if mute_zones:
+        print(f'Dense-label mute zones ({len(mute_zones)}):')
+        for i, (xl, xh, yl, yh) in enumerate(mute_zones):
+            print(f'  zone {i}: x={xl}-{xh}  y={yl}-{yh}')
 
     # === CB trace ===
     cb_results = []
     for cb_anchor in find_anchors(anchors, CB_TEMPLATE['label_text']):
         tpl = resolve_template(CB_TEMPLATE, cb_anchor)
         for name, (sx, sy, sdir) in tpl['seeds'].items():
-            cb_results.append(trace_one(binary, ch, sx, sy, sdir, name))
+            cb_results.append(trace_one(binary, ch, sx, sy, sdir, name,
+                                        mute_zones=mute_zones))
 
     # === PB trace ===
     pb_results = []
@@ -184,7 +193,8 @@ def main():
         pb_id = pb_anchor['text'].lstrip('-')
         tpl = resolve_template(PB_TEMPLATE, pb_anchor)
         for name, (sx, sy, sdir) in tpl['seeds'].items():
-            pb_results.append(trace_one(binary, ch, sx, sy, sdir, f'{pb_id}_{name}'))
+            pb_results.append(trace_one(binary, ch, sx, sy, sdir, f'{pb_id}_{name}',
+                                        mute_zones=mute_zones))
 
     # === XREF trace ===
     xref_results = []
@@ -197,7 +207,8 @@ def main():
         tpl = resolve_xref_template(XREF_TEMPLATE, xr_anchor, binary=binary)
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             xref_results.append(trace_one(
-                binary, ch, sx, sy, sdir, f'{instance_id}_{name}'))
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                mute_zones=mute_zones))
 
     # === TERMINAL trace ===
     term_results = []
@@ -211,7 +222,8 @@ def main():
         tpl = resolve_terminal_template(TERMINAL_TEMPLATE, tm_anchor, binary=binary, ch=ch, shared_row_ys=shared_rows)
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             term_results.append(trace_one(
-                binary, ch, sx, sy, sdir, f'{instance_id}_{name}'))
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                mute_zones=mute_zones))
 
     # === PE trace ===
     pe_results = []
@@ -226,7 +238,7 @@ def main():
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             pe_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
-                allow_dashed=pe_allow_dashed))
+                allow_dashed=pe_allow_dashed, mute_zones=mute_zones))
 
     # === CT trace ===
     ct_results = []
@@ -243,7 +255,7 @@ def main():
             ct_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
                 allow_dashed=ct_allow_dashed,
-                short_arm=ct_short_arm))
+                short_arm=ct_short_arm, mute_zones=mute_zones))
 
     # === PE-busbar trace ===
     busbar_results = []
@@ -258,7 +270,7 @@ def main():
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             busbar_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
-                allow_dashed=busbar_allow_dashed))
+                allow_dashed=busbar_allow_dashed, mute_zones=mute_zones))
 
     # === PE-wire-label trace (10HTR1PE, -Q1:PE, etc.) ===
     pew_results = []
@@ -276,7 +288,7 @@ def main():
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             pew_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
-                allow_dashed=pew_allow_dashed))
+                allow_dashed=pew_allow_dashed, mute_zones=mute_zones))
 
     print_summary('CB template', cb_results)
     print_summary('PB template', pb_results)
