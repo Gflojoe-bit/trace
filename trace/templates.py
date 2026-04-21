@@ -286,7 +286,15 @@ def find_dense_label_zones(anchors, min_count=6, min_x_span=400,
     Returns a list of (x_lo, x_hi, y_lo, y_hi) tuples.  Empty list if
     nothing qualifies.
     """
-    vertical = [a for a in anchors if a.get('orient') == 'vertical']
+    # Treat the anchor as vertical when the OCR-reported orient says so,
+    # OR when the bbox aspect ratio strongly disagrees (h >= 1.3 × w).
+    # The second case catches glued/misoriented OCR tokens that are
+    # actually tall labels mislabelled as horizontal.
+    def _is_vertical(a):
+        if a.get('orient') == 'vertical':
+            return True
+        return a['height'] >= a['width'] * 1.3
+    vertical = [a for a in anchors if _is_vertical(a)]
     if not vertical:
         return []
     sorted_by_cy = sorted(vertical, key=lambda a: a['cy'])
@@ -354,9 +362,19 @@ def resolve_xref_template(template, anchor, binary=None):
     bt = anchor['y']
     br = bl + anchor['width']
     bb = bt + anchor['height']
+    w = anchor['width']
+    h = anchor['height']
     margin = template['bbox_margin']
 
-    if anchor['orient'] == 'horizontal':
+    # Override OCR orient if bbox geometry strongly disagrees.  Google
+    # Vision sometimes marks tall narrow labels (e.g. OCR-glued
+    # multi-terminal paragraphs) as horizontal.  A bbox that is >=1.3x
+    # taller than wide is vertical regardless of the CSV label.  Left
+    # as-is, horizontal seeds would march sideways into empty space
+    # and ride the nearest bar outline.
+    is_horizontal = (anchor['orient'] == 'horizontal' and h < w * 1.3)
+
+    if is_horizontal:
         seed_y = cy
         top_x = bl - margin
         bot_x = br + margin
