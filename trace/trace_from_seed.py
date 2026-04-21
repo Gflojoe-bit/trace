@@ -110,6 +110,12 @@ def locked_scan(binary, cx, cy, orient, wire_radius=WIRE_RADIUS):
         'right_ext': extent to the right of center (V orient) or down (H)
     """
     H, W = binary.shape
+    # Bounds safety — a trace walking right off the image edge can pass
+    # (cx, cy) that's one past the valid index. Treat it as off-wire
+    # instead of crashing the IndexError.
+    if not (0 <= cx < W and 0 <= cy < H):
+        return {'width': 0, 'on_wire': False, 'dark_center': None,
+                'left_ext': 0, 'right_ext': 0}
     if orient == 'V':
         lo = max(0, cx - wire_radius)
         hi = min(W, cx + wire_radius + 1)
@@ -355,6 +361,217 @@ def locked_arm(binary, cx, cy, direction, arm_start=ARM_START, arm_end=ARM_END):
                 # Disconnected — do NOT count this pixel
     ratio = dark_count / total if total > 0 else 0.0
     return ratio, first_dark, broke
+
+
+# =============================================================================
+# Diagonal-follow — last-chance rescue before dead_end
+# =============================================================================
+#
+# On schematics, vertical wires often meet a horizontal bus via a short
+# slanted leg (e.g. a 45° tap at each wire's termination into a busbar).
+# The locked_scan stays glued to the vertical column and dead-ends at
+# the leg's base. Before emitting dead_end we look ahead for a slanted
+# run of dark pixels and, if the slope is consistent and the run is
+# long enough, walk the diagonal. If the diagonal ends at a long
+# horizontal/vertical bar we record a clean T_terminate; otherwise we
+# record what we found and stop.
+#
+# Intentionally conservative:
+#   - Minimum 10 slanted pixels required before committing
+#   - Slope must be consistent to ±2 px across the whole run
+#   - Absolute slope (dx/dy or dy/dx) in [0.3, 3.0] — not a horizontal
+#     corner, not a vertical drift
+#   - Only activated from dead_end sites, after the normal trace has
+#     exhausted its forward/arm/corner logic
+
+DIAG_MIN_RUN = 10
+DIAG_MAX_SCAN = 60       # how far to look ahead for slanted pixels
+DIAG_MAX_WALK = 120      # how far to walk along the diagonal once found
+DIAG_SEARCH_RADIUS = 20  # per-row/col lateral search window
+DIAG_BAR_LEN = 40        # a row/col this many dark px wide counts as a bus
+
+
+def _row_dark_run(binary, y, cx, radius=DIAG_SEARCH_RADIUS):
+    """Return x of dark pixel cluster nearest to cx at row y, or None."""
+    H, W = binary.shape
+    if not (0 <= y < H):
+        return None
+    lo = max(0, cx - radius)
+    hi = min(W, cx + radius + 1)
+    row = binary[y, lo:hi] > 0
+    if not row.any():
+        return None
+    idxs = row.nonzero()[0]
+    # Cluster midpoint closest to cx
+    return lo + int(np.round(idxs.mean()))
+
+
+def _col_dark_run(binary, x, cy, radius=DIAG_SEARCH_RADIUS):
+    """Return y of dark pixel cluster nearest to cy at col x, or None."""
+    H, W = binary.shape
+    if not (0 <= x < W):
+        return None
+    lo = max(0, cy - radius)
+    hi = min(H, cy + radius + 1)
+    col = binary[lo:hi, x] > 0
+    if not col.any():
+        return None
+    idxs = col.nonzero()[0]
+    return lo + int(np.round(idxs.mean()))
+
+
+def _is_bar_row(binary, y, cx, min_len=DIAG_BAR_LEN, search=80):
+    """True if row y has a continuous dark run of min_len near x=cx."""
+    H, W = binary.shape
+    if not (0 <= y < H):
+        return False
+    lo = max(0, cx - search); hi = min(W, cx + search + 1)
+    row = binary[y, lo:hi] > 0
+    run = 0; best = 0
+    for v in row:
+        if v:
+            run += 1
+            if run > best: best = run
+        else:
+            run = 0
+    return best >= min_len
+
+
+def _is_bar_col(binary, x, cy, min_len=DIAG_BAR_LEN, search=80):
+    """True if col x has a continuous dark run of min_len near y=cy."""
+    H, W = binary.shape
+    if not (0 <= x < W):
+        return False
+    lo = max(0, cy - search); hi = min(H, cy + search + 1)
+    col = binary[lo:hi, x] > 0
+    run = 0; best = 0
+    for v in col:
+        if v:
+            run += 1
+            if run > best: best = run
+        else:
+            run = 0
+    return best >= min_len
+
+
+def follow_diagonal(binary, ix, iy, direction):
+    """
+    After a dead_end on (ix, iy) walking `direction`, look for a
+    consistently slanted wire leg and follow it until it either ends
+    or meets a bus (long orthogonal bar).
+
+    Returns (pts, end_event) where:
+      pts: list of (x, y) points along the diagonal (or [] if none)
+      end_event: None, 'T_terminate', 'dead_end', or 'diagonal'
+
+    Only walks for vertical (up/down) or horizontal (left/right)
+    initial directions — which covers every trace start orientation.
+    """
+    H, W = binary.shape
+
+    if direction in ('up', 'down'):
+        dy = -1 if direction == 'up' else 1
+        # Sample one row at a time. After DIAG_MIN_RUN samples, fit and
+        # reject any further sample whose residual against the running
+        # fit exceeds 3 px — that kills bus-horizontal samples that
+        # would otherwise pollute the slope estimate.
+        samples = []
+        cur_slope = None
+        cur_intercept = None
+        for k in range(1, DIAG_MAX_SCAN + 1):
+            ny = iy + dy * k
+            xk = _row_dark_run(binary, ny, ix)
+            if xk is None:
+                break
+            if cur_slope is not None:
+                predicted_x = cur_slope * ny + cur_intercept
+                if abs(xk - predicted_x) > 3:
+                    break
+            samples.append((xk, ny))
+            if len(samples) >= DIAG_MIN_RUN:
+                xs_ = np.array([s[0] for s in samples], dtype=float)
+                ys_ = np.array([s[1] for s in samples], dtype=float)
+                if ys_.std() > 1e-6:
+                    cur_slope, cur_intercept = np.polyfit(ys_, xs_, 1)
+        if len(samples) < DIAG_MIN_RUN:
+            return [], None
+        # Final fit on accepted samples
+        xs = np.array([s[0] for s in samples], dtype=float)
+        ys = np.array([s[1] for s in samples], dtype=float)
+        if ys.std() < 1e-6:
+            return [], None
+        slope = np.polyfit(ys, xs, 1)
+        dxdy = slope[0]
+        residuals = xs - (slope[0] * ys + slope[1])
+        if float(np.max(np.abs(residuals))) > 2.5:
+            return [], None
+        if not (0.3 <= abs(dxdy) <= 3.0):
+            return [], None
+        # Walk along the fitted line from (ix, iy) in the direction of
+        # decreasing y (for 'up') or increasing y (for 'down'), one row
+        # at a time, pulling the nearest dark cluster each step.
+        pts = [(ix, iy)]
+        cur_x = float(ix)
+        cur_y = iy
+        for _ in range(DIAG_MAX_WALK):
+            cur_y += dy
+            cur_x += dxdy * dy  # step one row, shift by fitted slope
+            xr = _row_dark_run(binary, cur_y, int(round(cur_x)), radius=6)
+            if xr is None:
+                return pts, 'dead_end'
+            pts.append((xr, cur_y))
+            if _is_bar_row(binary, cur_y, xr):
+                return pts, 'T_terminate'
+        return pts, 'diagonal'
+
+    if direction in ('left', 'right'):
+        dx = -1 if direction == 'left' else 1
+        samples = []
+        cur_slope = None
+        cur_intercept = None
+        for k in range(1, DIAG_MAX_SCAN + 1):
+            nx = ix + dx * k
+            yk = _col_dark_run(binary, nx, iy)
+            if yk is None:
+                break
+            if cur_slope is not None:
+                predicted_y = cur_slope * nx + cur_intercept
+                if abs(yk - predicted_y) > 3:
+                    break
+            samples.append((nx, yk))
+            if len(samples) >= DIAG_MIN_RUN:
+                xs_ = np.array([s[0] for s in samples], dtype=float)
+                ys_ = np.array([s[1] for s in samples], dtype=float)
+                if xs_.std() > 1e-6:
+                    cur_slope, cur_intercept = np.polyfit(xs_, ys_, 1)
+        if len(samples) < DIAG_MIN_RUN:
+            return [], None
+        xs = np.array([s[0] for s in samples], dtype=float)
+        ys = np.array([s[1] for s in samples], dtype=float)
+        if xs.std() < 1e-6:
+            return [], None
+        slope = np.polyfit(xs, ys, 1)
+        dydx = slope[0]
+        residuals = ys - (slope[0] * xs + slope[1])
+        if float(np.max(np.abs(residuals))) > 2.5:
+            return [], None
+        if not (0.3 <= abs(dydx) <= 3.0):
+            return [], None
+        pts = [(ix, iy)]
+        cur_x = ix
+        cur_y = float(iy)
+        for _ in range(DIAG_MAX_WALK):
+            cur_x += dx
+            cur_y += dydx * dx
+            yr = _col_dark_run(binary, cur_x, int(round(cur_y)), radius=6)
+            if yr is None:
+                return pts, 'dead_end'
+            pts.append((cur_x, yr))
+            if _is_bar_col(binary, cur_x, yr):
+                return pts, 'T_terminate'
+        return pts, 'diagonal'
+
+    return [], None
 
 
 # =============================================================================
@@ -868,7 +1085,32 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                             found = True
                             break
                     if not found:
-                        events.append({'type': 'dead_end', 'x': ix, 'y': iy, 'step': step})
+                        diag_pts, diag_end = follow_diagonal(
+                            binary, ix, iy, direction)
+                        if diag_pts:
+                            all_paths.append(diag_pts)
+                            events.append({
+                                'type': 'diagonal_follow',
+                                'x': ix, 'y': iy,
+                                'end': diag_end, 'step': step,
+                                'length': len(diag_pts),
+                            })
+                            if diag_end == 'T_terminate':
+                                events.append({
+                                    'type': 'T_terminate',
+                                    'x': diag_pts[-1][0],
+                                    'y': diag_pts[-1][1],
+                                    'step': step,
+                                })
+                            elif diag_end == 'dead_end':
+                                events.append({
+                                    'type': 'dead_end',
+                                    'x': diag_pts[-1][0],
+                                    'y': diag_pts[-1][1],
+                                    'step': step,
+                                })
+                        else:
+                            events.append({'type': 'dead_end', 'x': ix, 'y': iy, 'step': step})
                         break
                     x += slope; x += dx_s; y += dy_s
                     continue
@@ -876,7 +1118,32 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                     events.append({'type': 'diagonal', 'x': ix, 'y': iy, 'step': step})
                     break
                 else:
-                    events.append({'type': 'dead_end', 'x': ix, 'y': iy, 'step': step})
+                    diag_pts, diag_end = follow_diagonal(
+                        binary, ix, iy, direction)
+                    if diag_pts:
+                        all_paths.append(diag_pts)
+                        events.append({
+                            'type': 'diagonal_follow',
+                            'x': ix, 'y': iy,
+                            'end': diag_end, 'step': step,
+                            'length': len(diag_pts),
+                        })
+                        if diag_end == 'T_terminate':
+                            events.append({
+                                'type': 'T_terminate',
+                                'x': diag_pts[-1][0],
+                                'y': diag_pts[-1][1],
+                                'step': step,
+                            })
+                        elif diag_end == 'dead_end':
+                            events.append({
+                                'type': 'dead_end',
+                                'x': diag_pts[-1][0],
+                                'y': diag_pts[-1][1],
+                                'step': step,
+                            })
+                    else:
+                        events.append({'type': 'dead_end', 'x': ix, 'y': iy, 'step': step})
                     break
 
         x += slope
