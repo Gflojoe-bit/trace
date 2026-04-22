@@ -293,13 +293,16 @@ def find_dense_label_zones(anchors, min_count=6, min_x_span=400,
     nothing qualifies.
     """
     # Treat the anchor as vertical when the OCR-reported orient says so,
-    # OR when the bbox aspect ratio strongly disagrees (h >= 1.3 × w).
-    # The second case catches glued/misoriented OCR tokens that are
-    # actually tall labels mislabelled as horizontal.
+    # OR when the bbox is clearly tall (≥1.5× taller than wide and
+    # ≥40 px tall).  Same threshold used by XREF, TERMINAL, and
+    # PE_WIRE_LABEL for consistency; catches OCR-glued/misoriented
+    # tall tokens without misclassifying small square-ish single-
+    # char labels.
     def _is_vertical(a):
         if a.get('orient') == 'vertical':
             return True
-        return a['height'] >= a['width'] * 1.3
+        h, w = a['height'], a['width']
+        return h >= 40 and h >= w * 1.5
     vertical = [a for a in anchors if _is_vertical(a)]
     if not vertical:
         return []
@@ -374,11 +377,12 @@ def resolve_xref_template(template, anchor, binary=None):
 
     # Override OCR orient if bbox geometry strongly disagrees.  Google
     # Vision sometimes marks tall narrow labels (e.g. OCR-glued
-    # multi-terminal paragraphs) as horizontal.  A bbox that is >=1.3x
-    # taller than wide is vertical regardless of the CSV label.  Left
-    # as-is, horizontal seeds would march sideways into empty space
-    # and ride the nearest bar outline.
-    is_horizontal = (anchor['orient'] == 'horizontal' and h < w * 1.3)
+    # multi-terminal paragraphs) as horizontal.  A bbox that is
+    # clearly tall (≥1.5× taller than wide AND ≥40 px tall) is
+    # vertical regardless of the CSV label.  Conservative thresholds
+    # avoid flipping small square-ish single-char labels.
+    is_horizontal = (anchor['orient'] == 'horizontal'
+                     and not (h >= 40 and h >= w * 1.5))
 
     if is_horizontal:
         seed_y = cy
@@ -620,7 +624,16 @@ def resolve_terminal_template(template, anchor, binary=None, ch=None,
             seeds = raw_seeds
 
     on_shared_row = bool(shared_row_ys and cy in shared_row_ys)
-    if on_shared_row:
+    # Aspect-ratio override: a bbox that is clearly tall is a
+    # vertical-aligned label sitting on a vertical wire, even if OCR
+    # mislabelled its orient or its cy doesn't land on a shared row.
+    # Only fires when the label is definitely tall — ≥1.5x taller
+    # than wide AND at least 40 px tall — so single-char square-ish
+    # labels don't trigger it by accident.
+    h_px = bb - bt
+    w_px = br - bl
+    tall_aspect = h_px >= 40 and h_px >= w_px * 1.5
+    if on_shared_row or tall_aspect:
         seeds = {k: v for k, v in seeds.items() if k in ('up', 'down')}
 
     return {
@@ -942,7 +955,8 @@ def resolve_pe_wire_label_template(template, anchor, binary=None,
     # occasionally mislabels tall narrow labels like `-Q1:PE` as
     # horizontal. A bbox that's ≥1.3× taller than wide is vertical no
     # matter what the CSV says.
-    is_vertical = (anchor['orient'] == 'vertical') or (h >= w * 1.3)
+    is_vertical = (anchor['orient'] == 'vertical'
+                   or (h >= 40 and h >= w * 1.5))
     margin = template['bbox_margin']
 
     # Rule: a horizontal-oriented PE-suffix label whose bbox overlaps a

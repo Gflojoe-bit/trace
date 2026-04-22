@@ -1040,10 +1040,15 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                 if hl and hr:
                     events.append({'type': 'T_terminate', 'x': ix, 'y': iy, 'step': step})
                     break
-                if muted:
-                    # In a dense-label zone: ignore arm fires. Reset
-                    # accumulators so the next outside-zone step starts
-                    # fresh, then plow forward on locked slope.
+                if muted and orient == 'V':
+                    # Vertical trace inside a dense-label zone: ignore
+                    # arm fires (letter strokes, not wire corners).
+                    # Reset accumulators and plow forward on locked
+                    # slope.  Horizontal traces do not get this pass
+                    # because inside a dense vertical-label zone the
+                    # "darkness" to the side is those vertical wires,
+                    # not a wire the trace is following — they should
+                    # dead_end, not plow across every column.
                     max_left = max_right = 0.0
                     max_left_pos = max_right_pos = None
                     drift_positions = []
