@@ -69,8 +69,14 @@ PB_TEMPLATE = {
 # Both sides are always generated. An empty side will dead-end fast in
 # the tracer (no wire found by find_center), which is harmless.
 XREF_TEMPLATE = {
-    'label_regex': r'^[=/]\d',      # =61/33.3, =61, /102.3, etc.
-    'bbox_margin': 15,               # pixels outside bbox to place the seed
+    # True cross-references only: =<section>/<address> or
+    # /<address> (same-section).  Compound identifiers like
+    # =11+E3-CBB1:11 are terminal-ID labels, not cross-refs —
+    # they don't point to another sheet and should not generate
+    # XREF seeds.  The `+` after the section number is the
+    # distinguishing marker.
+    'label_regex': r'^(=\d+/|/\d)',  # =61/33.3, =11/1.2, /102.3
+    'bbox_margin': 15,                # pixels outside bbox to place the seed
 }
 
 # Terminal labels — small numeric or letter+digit tags next to terminal
