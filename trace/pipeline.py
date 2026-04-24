@@ -31,16 +31,24 @@ def _esc_for_csv(value):
 
 def _write_filtered_csv(csv_path: Path, section: str, sheet: str,
                         page_num: int, filtered: list) -> None:
-    """Write filtered paragraphs to CSV with Excel-safe escaping.
+    """Write filtered paragraphs to CSV.
 
-    The `fuzz_corrected` column summarises any Rule C OCR corrections
-    applied to the paragraph (e.g. 'VZ->V2', 'GOW->GDW').
+    Columns:
+      - text_nospace      Excel-safe (starts with '*' if '='-prefixed)
+      - text_joined       Excel-safe, with spaces between words
+      - text_normalized   Raw clean form (no spaces, no Excel escape).
+                          This is what search-db and other programmatic
+                          consumers should read.
+      - text_kind         Classification: wire_tag | xref |
+                          component_id | note | other
+      - fuzz_corrected    Rule C correction log, e.g. 'VZ->V2;GOW->GDW'
     """
     with open(csv_path, "w", newline="") as f:
         w = csv.writer(f)
         w.writerow([
             "section", "sheet", "page", "origin_idx", "sub_idx", "rule",
-            "text_nospace", "text_joined", "word_count", "orientation",
+            "text_nospace", "text_joined", "text_normalized", "text_kind",
+            "word_count", "orientation",
             "x", "y", "width", "height", "center_x", "center_y", "tight",
             "fuzz_corrected",
         ])
@@ -48,12 +56,18 @@ def _write_filtered_csv(csv_path: Path, section: str, sheet: str,
             fuzz = p.get("fuzz_corrections") or []
             fuzz_str = ";".join(f"{c['original']}->{c['corrected']}"
                                 for c in fuzz)
+            # text_normalized: raw clean, no Excel escape.
+            # Matches text_nospace but without the '*' prefix.
+            text_normalized = p.get("text_normalized",
+                                    p.get("text_nospace", ""))
             w.writerow([
                 _esc_for_csv(section), sheet, page_num,
                 p.get("origin_idx", ""), p.get("sub_idx", 0),
                 p.get("rule", ""),
                 _esc_for_csv(p.get("text_nospace", "")),
                 _esc_for_csv(p.get("text_joined", "")),
+                text_normalized,              # no escape — programmatic readers
+                p.get("text_kind", "other"),
                 p.get("word_count", len(p.get("words", []))),
                 p.get("orientation", ""),
                 p["x"], p["y"], p["width"], p["height"],

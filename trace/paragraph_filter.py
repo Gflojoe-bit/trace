@@ -379,6 +379,60 @@ SHEET_REF_TAIL_RE = re.compile(r"^\d+\.\d+$")
 SLASH_CROSSREF_TOKEN_RE = re.compile(r"^/\d+\.\d+$")
 
 
+# Text-kind classification — emitted per paragraph so downstream
+# consumers (search-db, wire-tracer, annotator) can filter without
+# re-parsing the text.  Categories requested by search-db:
+#   wire_tag | xref | component_id | note | other
+
+# xref: full cross-reference '=XX/NN.N' (with optional '-tag' or
+# multi-decimal amendments) OR bare slash cross-ref '/NN.N'.
+_XREF_RE = re.compile(
+    r"^(?:=\d+(?:/[\d.]+|\-[A-Z0-9]+)?|/\d+\.\d+(?:-\w*)?)$"
+)
+
+# wire_tag: has a colon-separated terminal suffix (':15', ':PE', etc.)
+# Mirrors the regex sketch in the search-db hand-off, but allows either
+# '-' or '+' after a leading digit prefix so '10+E3-X11:1' is a wire_tag.
+_WIRE_TAG_RE = re.compile(
+    r"^(?:\d+[-+])?-?[A-Z][A-Z0-9]*"
+    r"(?:-[A-Z0-9.]+)*"
+    r"(?:\+[A-Z0-9]+)?"
+    r":\w+$"
+)
+
+# component_id: starts with '-' + letter + digit (optional location
+# suffix '+XXX' or trailing '-tag').  Covers -CB1, -SG1+MHI,
+# -W1944.1, -SG1L2-PTM1+GCS.
+_COMPONENT_ID_RE = re.compile(
+    r"^-[A-Z][A-Z0-9]*\d+(?:\.\d+)*"
+    r"(?:-[A-Z0-9]+)*"
+    r"(?:\+[A-Z0-9]+)?$"
+)
+
+
+def classify_text_kind(text: str) -> str:
+    """Return one of 'wire_tag', 'xref', 'component_id', 'note', 'other'.
+
+    Strips any leading '*' (Excel escape) before classifying.
+    """
+    if not text:
+        return "other"
+    t = text[1:] if text.startswith("*") else text
+
+    if _XREF_RE.match(t):
+        return "xref"
+    if _WIRE_TAG_RE.match(t):
+        return "wire_tag"
+    if _COMPONENT_ID_RE.match(t):
+        return "component_id"
+    # Note: anything with at least one letter and length >= 2 that
+    # wasn't matched above.  Covers MAIN, HOUSE, PE, L1, BK, 120V,
+    # 3x12AWG, etc.
+    if len(t) >= 2 and any(c.isalpha() for c in t):
+        return "note"
+    return "other"
+
+
 def split_wirelabel_crossref(para: Dict, detections: List[Dict]
                              ) -> Tuple[Optional[List[List[str]]],
                                         Optional[List[List[Dict]]]]:
@@ -678,5 +732,13 @@ def apply_filter(paragraphs: List[Dict], detections: List[Dict],
             KNOWN_VOLTAGE_INPUTS,
             known_locations,
         )
+
+    # Annotate each paragraph with text_normalized (clean, no Excel
+    # escape — same as text_nospace) and text_kind classification.
+    # text_normalized is a convenience for programmatic consumers like
+    # search-db so they don't have to strip the '*' prefix themselves.
+    for p in out:
+        p["text_normalized"] = p.get("text_nospace", "")
+        p["text_kind"] = classify_text_kind(p["text_normalized"])
 
     return out
