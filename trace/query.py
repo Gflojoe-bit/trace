@@ -13,18 +13,37 @@ def _connect(db_path: str) -> sqlite3.Connection:
     return conn
 
 
+COL_MARGIN = 60  # pixels of slop when treating a column as a window, not a hash
+
+
+def _columns_for_x(conn, sheet_id: int, x: int | None, margin: int = COL_MARGIN) -> list[int]:
+    """Return every grid column whose [x_lo-margin, x_hi+margin] window contains x.
+
+    A seed near a column boundary belongs to both adjacent columns; the XREF
+    match will still uniquely pick the right one via wire_tag + label pin.
+    """
+    if x is None:
+        return []
+    rows = conn.execute(
+        """SELECT col_number FROM grid_columns
+           WHERE sheet_id=? AND x_lo - ? <= ? AND ? <= x_hi + ?""",
+        (sheet_id, margin, x, x, margin),
+    ).fetchall()
+    return [r["col_number"] for r in rows]
+
+
 def _resolve_sheet_for_seed(conn, seed_id: str, sheet: str | None):
     cur = conn.cursor()
     if sheet is not None:
         row = cur.execute(
-            """SELECT s.sheet_id, sh.name, sh.section, s.net_id, s.grid_column
+            """SELECT s.sheet_id, sh.name, sh.section, s.net_id, s.grid_column, s.x, s.y
                FROM seeds s JOIN sheets sh USING(sheet_id)
                WHERE s.seed_id=? AND sh.name=?""",
             (seed_id, sheet),
         ).fetchone()
         return row
     rows = cur.execute(
-        """SELECT s.sheet_id, sh.name, sh.section, s.net_id, s.grid_column
+        """SELECT s.sheet_id, sh.name, sh.section, s.net_id, s.grid_column, s.x, s.y
            FROM seeds s JOIN sheets sh USING(sheet_id)
            WHERE s.seed_id=?""",
         (seed_id,),
@@ -98,16 +117,21 @@ def cmd_net(args):
     return 0
 
 
-def _find_symmetric_xrefs(conn, src_sheet_section: int, src_sheet_name: str,
-                          src_grid_column: int | None, src_wire_tag: str | None,
+def _find_symmetric_xrefs(conn, src_sheet_id: int, src_sheet_section: int,
+                          src_sheet_name: str, src_x: int | None,
+                          src_wire_tag: str | None,
                           tgt_section: int | None, tgt_page: int, tgt_pin: str,
                           xref_kind: str):
-    """Grid-column pairing per sheet convention (the `/NNN.C` suffix is the
-    target's column, not a matching label):
+    """Column-window pairing (the `/NNN.C` suffix is the target's column):
 
         A at col `a` labelled `/B.b`  ↔  B at col `b` labelled `/A.a`
 
-    Returns (tgt_sheet_row, [{seed_id, net_id} matches]).
+    Columns are windows, not hashes — a seed within COL_MARGIN pixels of a
+    boundary belongs to both adjacent columns. We look up each side's
+    candidate column numbers from the grid_columns table by actual x, and
+    then check pin/back-ref consistency.
+
+    Returns (tgt_sheet_row, [match rows]).
     """
     tgt_sheet = conn.execute(
         "SELECT sheet_id, name, section FROM sheets WHERE name=?",
@@ -117,35 +141,47 @@ def _find_symmetric_xrefs(conn, src_sheet_section: int, src_sheet_name: str,
         return None, []
 
     # Target pin must be a plain column number (1..8). If it's a dotted
-    # sub-pin (e.g. '8.10.120V.6'), fall through with column=None — we'll
-    # mark it unresolvable.
+    # sub-pin (e.g. '8.10.120V.6'), we can't pair it.
     try:
         tgt_col = int(tgt_pin)
     except ValueError:
         return tgt_sheet, []
 
-    if src_grid_column is None:
+    # Source columns (window on src's x against src sheet's grid_columns).
+    src_cols = _columns_for_x(conn, src_sheet_id, src_x)
+    if not src_cols:
         return tgt_sheet, []
+    src_col_strs = [str(c) for c in src_cols]
+    placeholders = ",".join("?" for _ in src_col_strs)
 
-    src_col_str = str(src_grid_column)
+    # Target side: pin-label matches AND the target seed's x falls inside
+    # tgt_col's window (x_lo - margin .. x_hi + margin).
     if xref_kind == "same":
+        params = [tgt_sheet["sheet_id"], int(src_sheet_name)] + src_col_strs + \
+                 [tgt_sheet["sheet_id"], tgt_col, COL_MARGIN, COL_MARGIN]
         back = conn.execute(
-            """SELECT s.seed_id, s.net_id, s.grid_column, s.wire_tag
-               FROM xref_targets x JOIN seeds s USING(sheet_id, seed_id)
-               WHERE x.sheet_id=? AND x.kind='same'
-                 AND x.tgt_page=? AND x.tgt_pin=?
-                 AND s.grid_column=?""",
-            (tgt_sheet["sheet_id"], int(src_sheet_name), src_col_str, tgt_col),
+            f"""SELECT s.seed_id, s.net_id, s.grid_column, s.wire_tag, s.x
+                FROM xref_targets x
+                JOIN seeds s USING(sheet_id, seed_id)
+                JOIN grid_columns g ON g.sheet_id=s.sheet_id AND g.col_number=?
+                WHERE x.sheet_id=? AND x.kind='same'
+                  AND x.tgt_page=? AND x.tgt_pin IN ({placeholders})
+                  AND s.x BETWEEN g.x_lo - ? AND g.x_hi + ?""",
+            [tgt_col, tgt_sheet["sheet_id"], int(src_sheet_name)]
+            + src_col_strs + [COL_MARGIN, COL_MARGIN],
         ).fetchall()
     else:
         back = conn.execute(
-            """SELECT s.seed_id, s.net_id, s.grid_column, s.wire_tag
-               FROM xref_targets x JOIN seeds s USING(sheet_id, seed_id)
-               WHERE x.sheet_id=? AND x.kind='cross_section'
-                 AND x.tgt_section=? AND x.tgt_page=? AND x.tgt_pin=?
-                 AND s.grid_column=?""",
-            (tgt_sheet["sheet_id"], src_sheet_section, int(src_sheet_name),
-             src_col_str, tgt_col),
+            f"""SELECT s.seed_id, s.net_id, s.grid_column, s.wire_tag, s.x
+                FROM xref_targets x
+                JOIN seeds s USING(sheet_id, seed_id)
+                JOIN grid_columns g ON g.sheet_id=s.sheet_id AND g.col_number=?
+                WHERE x.sheet_id=? AND x.kind='cross_section'
+                  AND x.tgt_section=? AND x.tgt_page=?
+                  AND x.tgt_pin IN ({placeholders})
+                  AND s.x BETWEEN g.x_lo - ? AND g.x_hi + ?""",
+            [tgt_col, tgt_sheet["sheet_id"], src_sheet_section, int(src_sheet_name)]
+            + src_col_strs + [COL_MARGIN, COL_MARGIN],
         ).fetchall()
 
     # Tiebreaker: if src has a wire_tag, prefer matches that share it.
@@ -178,7 +214,7 @@ def cmd_follow(args):
         visited_nets.add((sheet_id, net_id))
 
         members = conn.execute(
-            """SELECT s.seed_id, s.kind, s.grid_column, s.wire_tag,
+            """SELECT s.seed_id, s.kind, s.grid_column, s.wire_tag, s.x,
                       x.tgt_section, x.tgt_page, x.tgt_pin, x.kind AS xref_kind
                FROM seeds s
                LEFT JOIN xref_targets x USING(sheet_id, seed_id)
@@ -200,7 +236,7 @@ def cmd_follow(args):
             else:
                 tgt_desc = f"={m['tgt_section']}/{m['tgt_page']}.{m['tgt_pin']}"
             tgt_sheet, back = _find_symmetric_xrefs(
-                conn, section, sheet_name, m["grid_column"], m["wire_tag"],
+                conn, sheet_id, section, sheet_name, m["x"], m["wire_tag"],
                 m["tgt_section"], m["tgt_page"], m["tgt_pin"], m["xref_kind"],
             )
             if tgt_sheet is None:
