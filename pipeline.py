@@ -63,7 +63,7 @@ def main():
     do_annotate = "--annotate" in sys.argv
     do_filter = ("--filter" in sys.argv) or do_annotate
 
-    dpi = 200
+    dpi = 500
     if "--dpi" in sys.argv:
         try:
             dpi = int(sys.argv[sys.argv.index("--dpi") + 1])

@@ -111,7 +111,7 @@ def _parse_red_zone(text_a: str, text_b: str) -> dict:
     return result if result else None
 
 
-def catalog_pdf(pdf_path: str, dpi: int = 200,
+def catalog_pdf(pdf_path: str, dpi: int = 500,
                 output_dir: str = "extraction_results",
                 registry_path: str = "schematic_registry.json") -> dict:
     """
@@ -210,7 +210,7 @@ def catalog_pdf(pdf_path: str, dpi: int = 200,
     }
 
 
-def extract_schematic_text(pdf_path: str, dpi: int = 200,
+def extract_schematic_text(pdf_path: str, dpi: int = 500,
                            output_dir: str = "extraction_results",
                            registry_path: str = "schematic_registry.json",
                            apply_paragraph_filter: bool = False,
