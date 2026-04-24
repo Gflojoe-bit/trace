@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-First-pass rectangle detector for component bodies on sheet 101.
+Rectangle detector for component bodies — runs on any cropped schematic sheet.
 
 Pipeline:
   1. Threshold the cropped sheet.
@@ -11,10 +11,16 @@ Pipeline:
   6. Filter for 4-vertex, near-rectangular, size-reasonable shapes.
   7. Anchor each rectangle to nearest OCR label inside/near it.
 
-Outputs:
-  rectangle_extraction/10_sheet_101_rectangles.png
-  rectangle_extraction/10_sheet_101_rectangles.json
+Usage:
+  python detect_components.py \\
+    --image pipeline_500dpi/10_sheet_101.png \\
+    --csv   pipeline_500dpi/10_sheet_101_paragraphs.csv \\
+    --outdir extraction_sheet_101/
+
+Output filenames are derived from the image stem: <stem>_rectangles.png,
+<stem>_rectangles.json, <stem>_lines.png (debug visualization).
 """
+import argparse
 import sys
 import json
 from pathlib import Path
@@ -40,16 +46,6 @@ from templates import (  # noqa: E402
     _xref_seed_id, _terminal_seed_id, _pe_seed_id, _ct_seed_id,
     _pe_wire_seed_id,
 )
-
-
-IMAGE_PATH = HERE / 'pipeline_500dpi' / '10_sheet_101.png'
-CSV_PATH   = HERE / 'pipeline_500dpi' / '10_sheet_101_paragraphs.csv'
-OUT_DIR    = Path('/Users/josephgorenflo/Documents/traceagentmain/rectangle_extraction')
-# Mirror to the main extraction_results folder so downstream tooling can
-# pick up the rectangles alongside other per-sheet artifacts.
-MIRROR_DIR = Path('/Users/josephgorenflo/Documents/traceagentmain/extraction_results')
-OUT_PNG    = OUT_DIR / '10_sheet_101_rectangles.png'
-OUT_JSON   = OUT_DIR / '10_sheet_101_rectangles.json'
 
 # Masking thickness: how wide to paint each traced wire + text bbox padding.
 WIRE_MASK_THICKNESS = 9
@@ -552,17 +548,48 @@ def annotate(img, rects):
     return vis
 
 
-def main():
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
+def _derive_sheet_label(image_path: Path) -> str:
+    """Extract a sheet identifier from filenames like '10_sheet_101.png'."""
+    stem = image_path.stem
+    parts = stem.split('_sheet_')
+    if len(parts) == 2 and parts[1]:
+        return parts[1]
+    return stem
 
-    img = cv2.imread(str(IMAGE_PATH))
+
+def main():
+    ap = argparse.ArgumentParser(
+        description='Detect component rectangles on a cropped schematic sheet.')
+    ap.add_argument('--image', required=True,
+                    help='Cropped schematic PNG (e.g. pipeline_500dpi/10_sheet_101.png)')
+    ap.add_argument('--csv', required=True,
+                    help='Paragraphs CSV for the same sheet (text anchors).')
+    ap.add_argument('--outdir', required=True,
+                    help='Directory for outputs. Created if missing.')
+    ap.add_argument('--sheet', default=None,
+                    help='Sheet identifier to record in the JSON output. '
+                         'Derived from the image filename if omitted.')
+    args = ap.parse_args()
+
+    image_path = Path(args.image)
+    csv_path   = Path(args.csv)
+    out_dir    = Path(args.outdir)
+    sheet_id   = args.sheet or _derive_sheet_label(image_path)
+    stem       = image_path.stem
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_png   = out_dir / f'{stem}_rectangles.png'
+    out_json  = out_dir / f'{stem}_rectangles.json'
+    out_lines = out_dir / f'{stem}_lines.png'
+
+    img = cv2.imread(str(image_path))
     if img is None:
-        print(f'cannot load {IMAGE_PATH}')
-        return
+        print(f'cannot load {image_path}')
+        sys.exit(1)
     gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
     _, binary = cv2.threshold(gray, 140, 255, cv2.THRESH_BINARY_INV)
 
-    anchors = load_text_anchors(str(CSV_PATH))
+    anchors = load_text_anchors(str(csv_path))
     print(f'Image: {img.shape[1]}x{img.shape[0]}   anchors: {len(anchors)}')
 
     print('Gathering trace paths…')
@@ -592,7 +619,7 @@ def main():
         cv2.line(lvis, (x0, y), (x1, y), 255, 2)
     for (x, y0, y1) in v_lines:
         cv2.line(lvis, (x, y0), (x, y1), 255, 2)
-    cv2.imwrite(str(OUT_DIR / '10_sheet_101_lines.png'), lvis)
+    cv2.imwrite(str(out_lines), lvis)
     print(f'Line segments: {len(h_lines)} H, {len(v_lines)} V')
     for (x0, x1, y) in sorted(h_lines, key=lambda s: -(s[1] - s[0]))[:20]:
         print(f'  H  x={x0:>4d}..{x1:>4d}  y={y:>4d}  len={x1-x0:>4d}')
@@ -605,17 +632,11 @@ def main():
     print(f'Detected rectangles: {len(rects)}')
 
     vis = annotate(img, rects)
-    cv2.imwrite(str(OUT_PNG), vis)
-    with open(OUT_JSON, 'w') as f:
-        json.dump({'sheet': '101', 'rectangles': rects}, f, indent=2)
-    print(f'Saved: {OUT_PNG}')
-    print(f'Saved: {OUT_JSON}')
-    # Mirror outputs.
-    MIRROR_DIR.mkdir(parents=True, exist_ok=True)
-    for src in (OUT_PNG, OUT_JSON):
-        dst = MIRROR_DIR / src.name
-        dst.write_bytes(src.read_bytes())
-        print(f'Mirrored: {dst}')
+    cv2.imwrite(str(out_png), vis)
+    with open(out_json, 'w') as f:
+        json.dump({'sheet': sheet_id, 'rectangles': rects}, f, indent=2)
+    print(f'Saved: {out_png}')
+    print(f'Saved: {out_json}')
 
 
 if __name__ == '__main__':
