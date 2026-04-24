@@ -7,6 +7,7 @@ Usage:
     python pipeline.py <pdf_path> --schematic           # schematic text (GREEN zone)
     python pipeline.py <pdf_path> --all                 # both zones
     python pipeline.py <pdf_path> --dpi 500             # custom DPI
+    python pipeline.py <pdf_path> --page 1              # process a single page (1-indexed)
 
 Filter & annotate (paired with --schematic):
     python pipeline.py <pdf_path> --schematic --filter  # apply paragraph-split rules
@@ -87,10 +88,18 @@ def main():
             print("Error: --knowledge requires a path")
             sys.exit(1)
 
+    page = None
+    if "--page" in sys.argv:
+        try:
+            page = int(sys.argv[sys.argv.index("--page") + 1])
+        except (IndexError, ValueError):
+            print("Error: --page requires an integer (1-indexed)")
+            sys.exit(1)
+
     _maybe_load_api_key()
 
     if do_catalog:
-        result = catalog_pdf(pdf_path, dpi=dpi, output_dir=output_dir)
+        result = catalog_pdf(pdf_path, dpi=dpi, output_dir=output_dir, page=page)
         if "error" in result:
             print(f"\nError: {result['error']}")
             sys.exit(1)
@@ -103,6 +112,7 @@ def main():
             apply_paragraph_filter=do_filter,
             annotate_output=do_annotate,
             knowledge_path=knowledge_path,
+            page=page,
         )
         if "error" in result:
             print(f"\nError: {result['error']}")
