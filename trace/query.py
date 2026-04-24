@@ -1,0 +1,269 @@
+"""CLI over trace_search.db. See SEARCH_DB_HANDOFF.md §4 for command shapes."""
+from __future__ import annotations
+
+import argparse
+import sqlite3
+from collections import deque
+from pathlib import Path
+
+
+def _connect(db_path: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _resolve_sheet_for_seed(conn, seed_id: str, sheet: str | None):
+    cur = conn.cursor()
+    if sheet is not None:
+        row = cur.execute(
+            """SELECT s.sheet_id, sh.name, sh.section, s.net_id, s.grid_column
+               FROM seeds s JOIN sheets sh USING(sheet_id)
+               WHERE s.seed_id=? AND sh.name=?""",
+            (seed_id, sheet),
+        ).fetchone()
+        return row
+    rows = cur.execute(
+        """SELECT s.sheet_id, sh.name, sh.section, s.net_id, s.grid_column
+           FROM seeds s JOIN sheets sh USING(sheet_id)
+           WHERE s.seed_id=?""",
+        (seed_id,),
+    ).fetchall()
+    if len(rows) == 1:
+        return rows[0]
+    if len(rows) == 0:
+        return None
+    print(f"[ambiguous] seed_id {seed_id} exists on multiple sheets; pass --sheet")
+    for r in rows:
+        print(f"  sheet={r['name']}  net_id={r['net_id']}")
+    return None
+
+
+def cmd_net(args):
+    conn = _connect(args.db)
+    row = _resolve_sheet_for_seed(conn, args.seed_id, args.sheet)
+    if row is None:
+        if conn.execute("SELECT 1 FROM seeds WHERE seed_id=?", (args.seed_id,)).fetchone():
+            return 2
+        print(f"[not found] seed_id {args.seed_id}")
+        return 1
+    sheet_id, name, section, net_id = row["sheet_id"], row["name"], row["section"], row["net_id"]
+    if net_id is None:
+        print(f"{args.seed_id} (sheet {name}) — not a member of any multi-seed net (singleton/unattached)")
+        return 0
+
+    net = conn.execute(
+        "SELECT n_seeds, n_buses, n_dots, node_count FROM nets WHERE sheet_id=? AND net_id=?",
+        (sheet_id, net_id),
+    ).fetchone()
+    members = conn.execute(
+        """SELECT s.seed_id, s.kind, s.direction, s.x, s.y,
+                  x.tgt_section, x.tgt_page, x.tgt_pin, x.kind AS xref_kind
+           FROM seeds s
+           LEFT JOIN xref_targets x USING(sheet_id, seed_id)
+           WHERE s.sheet_id=? AND s.net_id=?
+           ORDER BY s.kind, s.seed_id""",
+        (sheet_id, net_id),
+    ).fetchall()
+    buses = conn.execute(
+        "SELECT axis, line, lo, hi FROM net_buses WHERE sheet_id=? AND net_id=?",
+        (sheet_id, net_id),
+    ).fetchall()
+    dots = conn.execute(
+        "SELECT x, y FROM net_dots WHERE sheet_id=? AND net_id=?",
+        (sheet_id, net_id),
+    ).fetchall()
+
+    print(f"sheet {name} (section {section})  net_id={net_id}  "
+          f"seeds={net['n_seeds']}  buses={net['n_buses']}  dots={net['n_dots']}  "
+          f"nodes={net['node_count']}")
+    print("  members:")
+    for m in members:
+        tgt = ""
+        if m["xref_kind"] == "same":
+            tgt = f"  → /{m['tgt_page']}.{m['tgt_pin']}"
+        elif m["xref_kind"] == "cross_section":
+            tgt = f"  → ={m['tgt_section']}/{m['tgt_page']}.{m['tgt_pin']}"
+        print(f"    [{m['kind']:<14}] {m['seed_id']:<32}  "
+              f"({m['x']},{m['y']}){tgt}")
+    if buses:
+        print("  buses:")
+        for b in buses:
+            print(f"    {b['axis']}  line={b['line']}  extent=[{b['lo']},{b['hi']}]")
+    if dots:
+        print("  dots:")
+        for d in dots:
+            print(f"    ({d['x']},{d['y']})")
+    return 0
+
+
+def _find_symmetric_xrefs(conn, src_sheet_section: int, src_sheet_name: str,
+                          src_grid_column: int | None,
+                          tgt_section: int | None, tgt_page: int, tgt_pin: str,
+                          xref_kind: str):
+    """Grid-column pairing per sheet convention (the `/NNN.C` suffix is the
+    target's column, not a matching label):
+
+        A at col `a` labelled `/B.b`  ↔  B at col `b` labelled `/A.a`
+
+    Returns (tgt_sheet_row, [{seed_id, net_id} matches]).
+    """
+    tgt_sheet = conn.execute(
+        "SELECT sheet_id, name, section FROM sheets WHERE name=?",
+        (str(tgt_page),),
+    ).fetchone()
+    if tgt_sheet is None:
+        return None, []
+
+    # Target pin must be a plain column number (1..8). If it's a dotted
+    # sub-pin (e.g. '8.10.120V.6'), fall through with column=None — we'll
+    # mark it unresolvable.
+    try:
+        tgt_col = int(tgt_pin)
+    except ValueError:
+        return tgt_sheet, []
+
+    if src_grid_column is None:
+        return tgt_sheet, []
+
+    src_col_str = str(src_grid_column)
+    if xref_kind == "same":
+        back = conn.execute(
+            """SELECT s.seed_id, s.net_id, s.grid_column
+               FROM xref_targets x JOIN seeds s USING(sheet_id, seed_id)
+               WHERE x.sheet_id=? AND x.kind='same'
+                 AND x.tgt_page=? AND x.tgt_pin=?
+                 AND s.grid_column=?""",
+            (tgt_sheet["sheet_id"], int(src_sheet_name), src_col_str, tgt_col),
+        ).fetchall()
+    else:
+        back = conn.execute(
+            """SELECT s.seed_id, s.net_id, s.grid_column
+               FROM xref_targets x JOIN seeds s USING(sheet_id, seed_id)
+               WHERE x.sheet_id=? AND x.kind='cross_section'
+                 AND x.tgt_section=? AND x.tgt_page=? AND x.tgt_pin=?
+                 AND s.grid_column=?""",
+            (tgt_sheet["sheet_id"], src_sheet_section, int(src_sheet_name),
+             src_col_str, tgt_col),
+        ).fetchall()
+    return tgt_sheet, back
+
+
+def cmd_follow(args):
+    conn = _connect(args.db)
+    start = _resolve_sheet_for_seed(conn, args.seed_id, args.sheet)
+    if start is None:
+        print(f"[not found] seed_id {args.seed_id}")
+        return 1
+
+    # BFS over (sheet_id, net_id)
+    visited_nets: set[tuple[int, int]] = set()
+    unresolved: list[tuple[str, str, str]] = []  # (from_sheet, from_seed, target_desc)
+    queue = deque()
+    if start["net_id"] is not None:
+        queue.append((start["sheet_id"], start["name"], start["section"], start["net_id"]))
+
+    print(f"follow {args.seed_id} (sheet {start['name']})")
+    while queue:
+        sheet_id, sheet_name, section, net_id = queue.popleft()
+        if (sheet_id, net_id) in visited_nets:
+            continue
+        visited_nets.add((sheet_id, net_id))
+
+        members = conn.execute(
+            """SELECT s.seed_id, s.kind, s.grid_column,
+                      x.tgt_section, x.tgt_page, x.tgt_pin, x.kind AS xref_kind
+               FROM seeds s
+               LEFT JOIN xref_targets x USING(sheet_id, seed_id)
+               WHERE s.sheet_id=? AND s.net_id=?
+               ORDER BY s.seed_id""",
+            (sheet_id, net_id),
+        ).fetchall()
+
+        print(f"  ▸ sheet {sheet_name}  net_id={net_id}  ({len(members)} seeds)")
+        for m in members:
+            col_tag = f" col={m['grid_column']}" if m["grid_column"] else ""
+            line = f"      [{m['kind']:<14}] {m['seed_id']}{col_tag}"
+            if m["xref_kind"] is None:
+                print(line)
+                continue
+            if m["xref_kind"] == "same":
+                tgt_desc = f"/{m['tgt_page']}.{m['tgt_pin']}"
+            else:
+                tgt_desc = f"={m['tgt_section']}/{m['tgt_page']}.{m['tgt_pin']}"
+            tgt_sheet, back = _find_symmetric_xrefs(
+                conn, section, sheet_name, m["grid_column"],
+                m["tgt_section"], m["tgt_page"], m["tgt_pin"], m["xref_kind"],
+            )
+            if tgt_sheet is None:
+                print(f"{line}  → {tgt_desc}  [UNRESOLVED: sheet not in DB]")
+                unresolved.append((sheet_name, m["seed_id"], tgt_desc))
+                continue
+            if not back:
+                print(f"{line}  → {tgt_desc}  [UNRESOLVED: no symmetric xref]")
+                unresolved.append((sheet_name, m["seed_id"], tgt_desc))
+                continue
+            tgt_names = [b["seed_id"] for b in back]
+            print(f"{line}  → {tgt_desc}  [matches: {', '.join(tgt_names)}]")
+            for b in back:
+                if b["net_id"] is not None:
+                    queue.append((tgt_sheet["sheet_id"], tgt_sheet["name"],
+                                  tgt_sheet["section"], b["net_id"]))
+
+    if unresolved:
+        print("\nunresolved edges:")
+        for sh, sd, td in unresolved:
+            print(f"  sheet {sh}  {sd}  → {td}")
+    return 0
+
+
+def cmd_near(args):
+    conn = _connect(args.db)
+    sh = conn.execute("SELECT sheet_id, name FROM sheets WHERE name=?", (args.sheet,)).fetchone()
+    if sh is None:
+        print(f"[not found] sheet {args.sheet}")
+        return 1
+    r = args.radius
+    rows = conn.execute(
+        """SELECT seed_id, kind, x, y,
+                  ((x-?)*(x-?) + (y-?)*(y-?)) AS d2
+           FROM seeds WHERE sheet_id=?
+             AND x BETWEEN ? AND ? AND y BETWEEN ? AND ?
+           ORDER BY d2""",
+        (args.x, args.x, args.y, args.y, sh["sheet_id"],
+         args.x - r, args.x + r, args.y - r, args.y + r),
+    ).fetchall()
+    print(f"sheet {args.sheet}  near ({args.x},{args.y})  radius {r}")
+    for row in rows:
+        print(f"  [{row['kind']:<14}] {row['seed_id']:<32} ({row['x']},{row['y']})  d²={row['d2']}")
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--db", default="trace_search.db")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    p = sub.add_parser("net", help="show the net containing a seed")
+    p.add_argument("seed_id")
+    p.add_argument("--sheet", default=None)
+    p.set_defaults(func=cmd_net)
+
+    p = sub.add_parser("follow", help="follow a seed across sheets (extended net)")
+    p.add_argument("seed_id")
+    p.add_argument("--sheet", default=None)
+    p.set_defaults(func=cmd_follow)
+
+    p = sub.add_parser("near", help="seeds within radius of (x,y) on a sheet")
+    p.add_argument("sheet")
+    p.add_argument("x", type=int)
+    p.add_argument("y", type=int)
+    p.add_argument("--radius", type=int, default=50)
+    p.set_defaults(func=cmd_near)
+
+    args = ap.parse_args()
+    return args.func(args) or 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
