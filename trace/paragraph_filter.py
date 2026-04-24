@@ -47,6 +47,16 @@ Split rules applied in order:
     cross-refs handled by rules A/B), and requires the tail to match
     the sheet cross-ref format.
 
+  Rule J  SPLIT_GLUED_XREF_DASH
+    Single-token paragraphs matching '/NN.N-<rest>' where Google Vision
+    read whitespace between a slash cross-ref and an adjacent wire
+    label as a dash, gluing them into one token.  On Noell drawings
+    a legit '/NN.N' never has a dash-suffix, so any '-' immediately
+    after '/NN.N' is always spurious.  Splits at that dash.
+    Example: '/102.8-10-120V:6' -> '/102.8' + '10-120V:6'
+    Since the original is one glyph, the sub-bboxes come from a
+    proportional character-count split (same technique as Rule G).
+
   Rule C  FUZZ_CORRECT_OCR_ERRORS
     After splitting, correct single-character OCR errors against
     known label sets (phases, voltage inputs, locations). A token
@@ -378,6 +388,12 @@ def split_decimal_tail(para: Dict, detections: List[Dict],
 SHEET_REF_TAIL_RE = re.compile(r"^\d+\.\d+$")
 SLASH_CROSSREF_TOKEN_RE = re.compile(r"^/\d+\.\d+$")
 
+# Rule J: single glued token of shape '/NN.N-<anything>'.
+# Captures the slash cross-ref prefix and the trailing content (the
+# dash itself is dropped — it's OCR noise inserted where whitespace
+# was).
+GLUED_XREF_DASH_RE = re.compile(r"^(/\d+\.\d+)-(.+)$")
+
 
 # Text-kind classification — emitted per paragraph so downstream
 # consumers (search-db, wire-tracer, annotator) can filter without
@@ -485,6 +501,94 @@ def split_wirelabel_crossref(para: Dict, detections: List[Dict]
     # paragraph bbox.  Both glyph shapes are handled cleanly there:
     # '/' as its own glyph, or '/101.5' as one glyph.
     return [head_words, tail_words], None
+
+
+def split_glued_crossref_dash(para: Dict, detections: List[Dict]
+                              ) -> Tuple[Optional[List[List[str]]],
+                                         Optional[List[List[Dict]]]]:
+    """Rule J: split a single-token paragraph where Google glued a
+    slash cross-ref to an adjacent wire label via a spurious dash.
+
+    Target shape: '/NN.N-<anything>'  (exactly one word, matches
+    GLUED_XREF_DASH_RE).  Produces:
+       head = '/NN.N'
+       tail = everything after the dash (dash dropped)
+
+    Since the token is one glyph from Google, the sub-bboxes come
+    from a proportional character-count split — same technique as
+    Rule G.  Returns (groups, per_group_glyphs) or (None, None).
+    """
+    words = para.get("words", [])
+    if len(words) != 1:
+        return None, None
+    token = words[0]
+    m = GLUED_XREF_DASH_RE.match(token)
+    if not m:
+        return None, None
+
+    head_text = m.group(1)
+    tail_text = m.group(2)
+
+    # Find the glyph detection — should be the only one inside this
+    # paragraph's bbox with matching text.
+    candidates = words_inside_paragraph(detections, para)
+    glyph = None
+    for g in candidates:
+        if g["text"] == token:
+            glyph = g
+            break
+    if glyph is None:
+        return None, None
+
+    # Proportional character-count split.  The dropped '-' accounts
+    # for one character of the original token.
+    head_chars = len(head_text)
+    tail_chars = len(tail_text)
+    total_chars = len(token)  # head + 1 (dash) + tail
+
+    orientation = "vertical" if para["height"] > para["width"] * 2 else "horizontal"
+    if orientation == "horizontal":
+        total_w = glyph["width"]
+        head_w = total_w * head_chars // total_chars
+        tail_w = total_w * tail_chars // total_chars
+        dash_w = total_w - head_w - tail_w  # width of the dropped dash
+        head_glyph = {
+            "text": head_text,
+            "x": glyph["x"],
+            "y": glyph["y"],
+            "width": head_w,
+            "height": glyph["height"],
+        }
+        tail_glyph = {
+            "text": tail_text,
+            "x": glyph["x"] + head_w + dash_w,
+            "y": glyph["y"],
+            "width": tail_w,
+            "height": glyph["height"],
+        }
+    else:
+        # Vertical: reading bottom-to-top, head is at the bottom
+        # (higher y) and tail is at the top (lower y).
+        total_h = glyph["height"]
+        head_h = total_h * head_chars // total_chars
+        tail_h = total_h * tail_chars // total_chars
+        dash_h = total_h - head_h - tail_h
+        head_glyph = {
+            "text": head_text,
+            "x": glyph["x"],
+            "y": glyph["y"] + tail_h + dash_h,
+            "width": glyph["width"],
+            "height": head_h,
+        }
+        tail_glyph = {
+            "text": tail_text,
+            "x": glyph["x"],
+            "y": glyph["y"],
+            "width": glyph["width"],
+            "height": tail_h,
+        }
+
+    return [[head_text], [tail_text]], [[head_glyph], [tail_glyph]]
 
 
 def split_digit_groups(para: Dict, detections: List[Dict],
@@ -611,6 +715,11 @@ def _try_all_rules(p: Dict, detections: List[Dict], sections: Set[str],
     h_groups, h_glyphs = split_wirelabel_crossref(p, detections)
     if h_groups is not None:
         return h_groups, "H", h_glyphs
+
+    # Rule J — single-token '/NN.N-<anything>' glue
+    j_groups, j_glyphs = split_glued_crossref_dash(p, detections)
+    if j_groups is not None:
+        return j_groups, "J", j_glyphs
 
     # Rule F — pure-digit gap split
     f_groups, f_glyphs = split_digit_groups(p, detections, digit_gap_threshold)
