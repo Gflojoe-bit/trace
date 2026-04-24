@@ -159,13 +159,14 @@ CREATE INDEX idx_wire_col      ON wire_tags(sheet_id, grid_column);
 N_COLS = 8
 
 
-def _load_grid(image_path: str) -> list[int] | None:
+def _load_grid(folder: Path) -> list[int] | None:
     """Return 9 column boundary x-values (cropped coords) or None.
 
-    Produced by the header-tick detection step — one JSON per sheet next to
-    the cropped PNG: <...>_grid.json.
+    Produced by trace.detect_column_grid and stored alongside the other
+    extraction outputs at <extraction_sheet_XXX>/grid.json so it survives
+    pipeline_500dpi regeneration by sibling branches.
     """
-    grid_path = Path(image_path).with_name(Path(image_path).stem + "_grid.json")
+    grid_path = folder / "grid.json"
     if not grid_path.exists():
         return None
     try:
@@ -324,7 +325,7 @@ def populate(conn: sqlite3.Connection, root: Path) -> dict:
         )
         stats["sheets"] += 1
 
-        bounds = _load_grid(image_path)
+        bounds = _load_grid(folder)
         if width > 0:
             for k in range(1, N_COLS + 1):
                 if bounds is not None:
