@@ -141,10 +141,18 @@ class GoogleOCR:
             return None
 
         result = response.json()
-        annotations = result.get("responses", [{}])[0].get("textAnnotations", [])
+        resp0 = result.get("responses", [{}])[0]
+        annotations = resp0.get("textAnnotations", [])
+        full_annotation = resp0.get("fullTextAnnotation", {})
 
         if not annotations:
-            return {"full_text": "", "detections": [], "detection_count": 0}
+            return {
+                "full_text": "",
+                "detections": [],
+                "detection_count": 0,
+                "paragraphs": [],
+                "paragraph_count": 0,
+            }
 
         # First annotation is the full concatenated text
         full_text = annotations[0].get("description", "")
@@ -173,10 +181,64 @@ class GoogleOCR:
                 "orientation": orientation,
             })
 
+        # Parse fullTextAnnotation hierarchy:
+        #   pages[] -> blocks[] -> paragraphs[] -> words[] -> symbols[]
+        # Each paragraph is a Google-grouped cluster of words.
+        # We return:
+        #   text_joined   : words concatenated with spaces
+        #   text_nospace  : words concatenated without spaces
+        #   words         : list of word texts (for debugging)
+        #   bounding box  : tightest rectangle around the paragraph
+        paragraphs = []
+        for page in full_annotation.get("pages", []):
+            for block in page.get("blocks", []):
+                for para in block.get("paragraphs", []):
+                    # Collect word texts
+                    word_texts = []
+                    for word in para.get("words", []):
+                        word_text = "".join(
+                            s.get("text", "") for s in word.get("symbols", [])
+                        )
+                        word_texts.append(word_text)
+
+                    text_joined = " ".join(word_texts)
+                    text_nospace = "".join(word_texts)
+
+                    # Paragraph bounding box
+                    verts = para.get("boundingBox", {}).get("vertices", [])
+                    if verts:
+                        xs = [v.get("x", 0) for v in verts]
+                        ys = [v.get("y", 0) for v in verts]
+                        px = min(xs)
+                        py = min(ys)
+                        pw = max(xs) - px
+                        ph = max(ys) - py
+                    else:
+                        px = py = pw = ph = 0
+
+                    # Orientation from aspect ratio of the paragraph box
+                    orientation = (
+                        "vertical" if (pw > 0 and ph / pw > 2.0) else "horizontal"
+                    )
+
+                    paragraphs.append({
+                        "text_joined": text_joined,
+                        "text_nospace": text_nospace,
+                        "words": word_texts,
+                        "word_count": len(word_texts),
+                        "x": px,
+                        "y": py,
+                        "width": pw,
+                        "height": ph,
+                        "orientation": orientation,
+                    })
+
         return {
             "full_text": full_text,
             "detections": detections,
             "detection_count": len(detections),
+            "paragraphs": paragraphs,
+            "paragraph_count": len(paragraphs),
         }
 
     # ------------------------------------------------------------------

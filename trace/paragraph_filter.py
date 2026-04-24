@@ -1,0 +1,853 @@
+"""
+Paragraph Filter — splits Google Vision paragraphs into tight sub-paragraphs
+using the word-level glyph detections for pixel-accurate bounding boxes.
+
+Uses BOTH datasets from the same Google Vision call:
+  - paragraphs[]   logical groupings (fullTextAnnotation)
+  - detections[]   pixel-accurate word glyph boxes (textAnnotations)
+
+Split rules applied in order:
+
+  Rule A  SPLIT_AT_EQUALS
+    Any '=' with content before it starts a new sub-paragraph.
+    Handles doubled cross-refs ('=71/106.2=71/106.2'), wire-label to
+    cross-ref boundaries ('10HTR1PE=41/109.4'), and any other mid-
+    paragraph '=' occurrence.
+
+  Rule B  SPLIT_CROSSREF_TAIL
+    Paragraph starts with '=<known-section>/<digits>(.<digits>)?' and
+    has words after the cross-ref pattern — split into [cross-ref] +
+    [tail]  (e.g. '=61/33.3L2-10PM1' -> '=61/33.3' + 'L2-10PM1').
+
+  Rule G  SPLIT_DECIMAL_TAIL
+    Cross-ref format is =XX/YY[.x][.x] where YY is 1+ digits and each
+    optional decimal segment is exactly ONE digit. Up to TWO '.x'
+    segments are allowed (amended schematics legitimately use YY.Z.W
+    addresses). Anything past that is tail and gets split.
+    Valid:    4.1, 4.1.2, 33.3, 106.2
+    Split:    4.1.2.3 -> 4.1.2 + .3
+              4.22    -> 4.2 + 2
+              4.22.2  -> 4.2 + 2.2
+    The multi-decimal token is a single glyph from Google Vision;
+    its bbox is split proportionally by character count.
+
+  Rule F  SPLIT_DIGIT_GROUPS
+    If every word is a pure integer and the measured gap between
+    consecutive glyphs along the reading axis exceeds the threshold,
+    split at that gap. Data-measured threshold of 50 px at 500 DPI.
+
+  Rule H  SPLIT_WIRELABEL_CROSSREF
+    Paragraph contains a '/' followed by a sheet-like cross-ref
+    number (\d+\.\d+) and has content before the '/'.  Splits the
+    wire label from the trailing cross-ref so each becomes its own
+    anchor.  Works for two token shapes:
+      ['Q1', ':', '2', '/', '101.5']    -> ['Q1', ':', '2'] + ['/', '101.5']
+      ['-Q1', ':', 'PE', '/101.4']       -> ['-Q1', ':', 'PE'] + ['/101.4']
+    Guards: does not fire on paragraphs starting with '=' (those are
+    cross-refs handled by rules A/B), and requires the tail to match
+    the sheet cross-ref format.
+
+  Rule J  SPLIT_GLUED_XREF_DASH
+    Single-token paragraphs matching '/NN.N-<rest>' where Google Vision
+    read whitespace between a slash cross-ref and an adjacent wire
+    label as a dash, gluing them into one token.  On Noell drawings
+    a legit '/NN.N' never has a dash-suffix, so any '-' immediately
+    after '/NN.N' is always spurious.  Splits at that dash.
+    Example: '/102.8-10-120V:6' -> '/102.8' + '10-120V:6'
+    Since the original is one glyph, the sub-bboxes come from a
+    proportional character-count split (same technique as Rule G).
+
+  Rule C  FUZZ_CORRECT_OCR_ERRORS
+    After splitting, correct single-character OCR errors against
+    known label sets (phases, voltage inputs, locations). A token
+    not in the known set but at Levenshtein distance 1 from exactly
+    one known member gets corrected to that member.
+    Handles common Google Vision confusions: 2<->Z, O<->D, G<->C.
+    Examples:
+      'VZ'   -> 'V2'     (V2 voltage input)
+      'LZ'   -> 'L2'     (phase label)
+      '+GOW' -> '+GDW'   (gantry drive waterside)
+      '+GGS' -> '+GCS'   (ground control station)
+    Conservative: only corrects when exactly one candidate matches at
+    distance 1, so we never invent. Bounding box is unchanged.
+
+Priority: '=' wins over '/'. We do not split at '/' yet — no cases
+on sheet 101 benefit and common specs ('4160V3PHASE/60Hz') would be
+wrongly split.
+"""
+
+import json
+import re
+from pathlib import Path
+from typing import Dict, List, Optional, Set, Tuple
+
+
+# Known label sets for Rule C.  Extended by the glossary at runtime.
+# Phase labels on bus bars / wires.
+KNOWN_PHASES = {"L1", "L2", "L3", "PE", "N"}
+# Voltage inputs on power monitors (PM*, PMx).
+KNOWN_VOLTAGE_INPUTS = {"V1", "V2", "V3"}
+# Wire color codes.
+KNOWN_COLORS = {"BK", "RD", "GN", "BL", "YE", "OR", "VI", "GR", "WH", "BN"}
+
+
+def levenshtein(a: str, b: str) -> int:
+    """Iterative Levenshtein distance — O(len(a)*len(b))."""
+    if len(a) < len(b):
+        return levenshtein(b, a)
+    if not b:
+        return len(a)
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a):
+        curr = [i + 1]
+        for j, cb in enumerate(b):
+            ins = curr[j] + 1
+            dele = prev[j + 1] + 1
+            sub = prev[j] + (ca != cb)
+            curr.append(min(ins, dele, sub))
+        prev = curr
+    return prev[-1]
+
+
+# Known Google Vision character-shape confusions observed on these
+# schematics.  Stored as frozensets so lookup is symmetric.
+OCR_CONFUSION_PAIRS = frozenset(
+    frozenset(p) for p in [
+        ("2", "Z"),   # 'V2' read as 'VZ', 'L2' read as 'LZ'
+        ("O", "D"),   # '+GDW' read as '+GOW'
+        ("G", "C"),   # '+GCS' read as '+GGS'
+        ("0", "O"),   # zero vs letter O
+        ("1", "I"),   # one vs I
+        ("1", "l"),   # one vs lowercase l
+        ("5", "S"),   # five vs S
+        ("8", "B"),   # eight vs B
+        ("6", "G"),   # six vs G
+    ]
+)
+
+
+def _one_char_diff(a: str, b: str) -> Optional[Tuple[str, str]]:
+    """If `a` and `b` are equal length with exactly one substitution,
+    return (char_from_a, char_from_b). Otherwise None."""
+    if len(a) != len(b):
+        return None
+    diffs = [(ca, cb) for ca, cb in zip(a, b) if ca != cb]
+    if len(diffs) == 1:
+        return diffs[0]
+    return None
+
+
+def fuzz_correct(token: str, known: Set[str]) -> Optional[str]:
+    """Return the canonical form of `token` from `known` if it is at
+    Levenshtein distance 1 from a unique member. Otherwise None.
+
+    Conservative in two layers:
+      1. Token must be at distance 1 from at least one known member.
+      2. If multiple candidates are at distance 1, apply a tiebreaker:
+         keep only candidates whose single substituted char is a
+         known Google Vision OCR confusion (Z<->2, O<->D, G<->C, etc.).
+         If exactly one candidate survives the tiebreaker, return it.
+      3. Already-matching tokens return None.
+    """
+    if token in known:
+        return None
+    if len(token) < 2:
+        return None
+
+    candidates = [k for k in known if levenshtein(token, k) == 1]
+    if not candidates:
+        return None
+    if len(candidates) == 1:
+        return candidates[0]
+
+    # Multiple candidates — prefer those using a known confusion pair.
+    preferred = []
+    for cand in candidates:
+        diff = _one_char_diff(token, cand)
+        if diff is not None and frozenset(diff) in OCR_CONFUSION_PAIRS:
+            preferred.append(cand)
+
+    if len(preferred) == 1:
+        return preferred[0]
+    return None
+
+
+# Default data-driven threshold — measured on sheet 101 all-digit
+# paragraphs (real gaps 67-79 px) with safe buffer of 17 px.
+DEFAULT_DIGIT_GAP_THRESHOLD_PX = 50
+
+
+def load_glossary(knowledge_path: str) -> Tuple[Set[str], Set[str]]:
+    """Load section and location sets from trace_knowledge.json."""
+    with open(knowledge_path) as f:
+        k = json.load(f)
+    sections = set(k.get("system_groups", {}).keys())
+    locations = set(k.get("locations", {}).keys())
+    return sections, locations
+
+
+def words_inside_paragraph(detections: List[Dict], para: Dict) -> List[Dict]:
+    """Return word-level detections whose center lies inside the paragraph bbox."""
+    x1, y1 = para["x"], para["y"]
+    x2, y2 = x1 + para["width"], y1 + para["height"]
+    out = []
+    for d in detections:
+        cx = d["x"] + d["width"] // 2
+        cy = d["y"] + d["height"] // 2
+        if x1 <= cx <= x2 and y1 <= cy <= y2:
+            out.append(d)
+    return out
+
+
+def compute_sub_bbox(glyphs: List[Dict]) -> Optional[Tuple[int, int, int, int]]:
+    """Tight bbox covering a list of glyph detections. Returns (x, y, w, h)."""
+    if not glyphs:
+        return None
+    x1 = min(g["x"] for g in glyphs)
+    y1 = min(g["y"] for g in glyphs)
+    x2 = max(g["x"] + g["width"] for g in glyphs)
+    y2 = max(g["y"] + g["height"] for g in glyphs)
+    return x1, y1, x2 - x1, y2 - y1
+
+
+def match_words_to_groups(groups: List[List[str]], candidates: List[Dict]
+                          ) -> List[List[Dict]]:
+    """Assign candidate glyphs to their respective group by text match in
+    reading order. Returns a list of glyph lists, one per group."""
+    flat_words = [w for g in groups for w in g]
+    candidates = list(candidates)
+    matched = []
+    idx = 0
+    for w in flat_words:
+        found = None
+        for i in range(idx, len(candidates)):
+            if candidates[i]["text"] == w:
+                found = i
+                break
+        if found is None:
+            for i in range(len(candidates)):
+                if candidates[i]["text"] == w:
+                    found = i
+                    break
+        if found is None:
+            matched.append(None)
+        else:
+            matched.append(candidates.pop(found))
+            idx = 0
+
+    out = []
+    i = 0
+    for g in groups:
+        group_glyphs = matched[i:i + len(g)]
+        out.append([m for m in group_glyphs if m is not None])
+        i += len(g)
+    return out
+
+
+def find_crossref_end(words: List[str], sections: Set[str]) -> Optional[int]:
+    """Index of first word after a leading =<section>/<digits>(.<digits>)?
+    cross-ref pattern, or None if the words don't start with one.
+
+    Two accepted shapes after the section:
+      - '/<digits>'           (dense cross-ref, e.g. =11/1.3)
+      - '-<tag>'              (variant cross-ref, e.g. =61-D50)
+
+    Bare '=<section>+<anything>' (section+location compound) or
+    '=<section>' alone is NOT a cross-ref — returns None so Rule B
+    does not wrongly split these apart.
+    """
+    if len(words) < 2 or words[0] != "=":
+        return None
+    if not words[1].isdigit() or f"={words[1]}" not in sections:
+        return None
+    i = 2
+    # Shape 1: '/' + clean digits (+ optional '.digits').  If the
+    # tail word contains cruft (trailing dash, glued label, etc.),
+    # return None so Rule G gets to handle it instead — Rule G can
+    # walk character-by-character and split '7.10-' into '7.1' + '0-'.
+    if i < len(words) and words[i] == "/":
+        i += 1
+        if i < len(words) and re.match(r"^\d+(?:\.\d+)*$", words[i]):
+            return i + 1
+        # '/' present but tail word isn't clean digits — let Rule G try.
+        return None
+    # Shape 2: '-' + tag (e.g. '=61-D50')
+    if i < len(words) and words[i] == "-":
+        if i + 1 < len(words):
+            return i + 2
+    # Neither shape matched — not a cross-ref start
+    return None
+
+
+def split_by_rules(words: List[str], sections: Set[str]
+                   ) -> Tuple[List[List[str]], Optional[str]]:
+    """Apply Rules A and B to a word list. Returns (groups, rule_name)."""
+    # Rule A: split at any '=' with content before it
+    groups_a = []
+    current = []
+    for w in words:
+        if w == "=" and current:
+            groups_a.append(current)
+            current = []
+        current.append(w)
+    if current:
+        groups_a.append(current)
+    if len(groups_a) > 1:
+        return groups_a, "A"
+
+    # Rule B: starts with cross-ref, has trailing words
+    end = find_crossref_end(words, sections)
+    if end is not None and end < len(words):
+        return [words[:end], words[end:]], "B"
+
+    return [words], None
+
+
+def split_decimal_tail(para: Dict, detections: List[Dict],
+                       sections: Set[str]) -> Tuple[
+                           Optional[List[List[str]]], Optional[List[List[Dict]]]]:
+    """Rule G: split =<section>/<token> when <token> exceeds YY[.x][.x]
+    format. Returns (groups, per_group_glyphs) or (None, None)."""
+    words = para.get("words", [])
+    if len(words) != 4:
+        return None, None
+    if words[0] != "=":
+        return None, None
+    if not words[1].isdigit() or f"={words[1]}" not in sections:
+        return None, None
+    if words[2] != "/":
+        return None, None
+
+    last = words[3]
+    # Walk: YY (leading digits), then up to 2 '.singledigit' segments
+    i = 0
+    while i < len(last) and last[i].isdigit():
+        i += 1
+    if i == 0:
+        return None, None
+    for _ in range(2):
+        if i + 1 < len(last) and last[i] == "." and last[i + 1].isdigit():
+            i += 2
+        else:
+            break
+    if i >= len(last):
+        return None, None  # No tail — valid cross-ref as-is
+
+    head_text = last[:i]
+    tail_text = last[i:]
+
+    # Find the glyph that matches `last`
+    candidates = words_inside_paragraph(detections, para)
+    last_glyph = None
+    for g in candidates:
+        if g["text"] == last:
+            last_glyph = g
+            break
+    if last_glyph is None:
+        return None, None
+
+    # Split the single glyph bbox proportionally by character count
+    total_chars = len(last)
+    head_chars = len(head_text)
+    orientation = "vertical" if para["height"] > para["width"] * 2 else "horizontal"
+
+    if orientation == "vertical":
+        total_h = last_glyph["height"]
+        head_h = total_h * head_chars // total_chars
+        tail_h = total_h - head_h
+        # Bottom-to-top reading: head at bottom (higher y), tail at top
+        head_glyph = {"text": head_text, "x": last_glyph["x"],
+                      "y": last_glyph["y"] + tail_h,
+                      "width": last_glyph["width"], "height": head_h}
+        tail_glyph = {"text": tail_text, "x": last_glyph["x"],
+                      "y": last_glyph["y"],
+                      "width": last_glyph["width"], "height": tail_h}
+    else:
+        total_w = last_glyph["width"]
+        head_w = total_w * head_chars // total_chars
+        tail_w = total_w - head_w
+        head_glyph = {"text": head_text, "x": last_glyph["x"],
+                      "y": last_glyph["y"], "width": head_w,
+                      "height": last_glyph["height"]}
+        tail_glyph = {"text": tail_text, "x": last_glyph["x"] + head_w,
+                      "y": last_glyph["y"], "width": tail_w,
+                      "height": last_glyph["height"]}
+
+    other_glyphs = [g for g in candidates if g is not last_glyph]
+    if orientation == "vertical":
+        other_glyphs.sort(key=lambda g: -g["y"])
+    else:
+        other_glyphs.sort(key=lambda g: g["x"])
+
+    return (
+        [words[:3] + [head_text], [tail_text]],
+        [other_glyphs + [head_glyph], [tail_glyph]],
+    )
+
+
+SHEET_REF_TAIL_RE = re.compile(r"^\d+\.\d+$")
+SLASH_CROSSREF_TOKEN_RE = re.compile(r"^/\d+\.\d+$")
+
+# Rule J: single glued token of shape '/NN.N-<anything>'.
+# Captures the slash cross-ref prefix and the trailing content (the
+# dash itself is dropped — it's OCR noise inserted where whitespace
+# was).
+GLUED_XREF_DASH_RE = re.compile(r"^(/\d+\.\d+)-(.+)$")
+
+
+# Text-kind classification — emitted per paragraph so downstream
+# consumers (search-db, wire-tracer, annotator) can filter without
+# re-parsing the text.  Categories requested by search-db:
+#   wire_tag | xref | component_id | note | other
+
+# xref: full cross-reference '=XX/NN.N' (with optional '-tag' or
+# multi-decimal amendments) OR bare slash cross-ref '/NN.N'.
+_XREF_RE = re.compile(
+    r"^(?:=\d+(?:/[\d.]+|\-[A-Z0-9]+)?|/\d+\.\d+(?:-\w*)?)$"
+)
+
+# wire_tag: has a colon-separated terminal suffix (':15', ':PE', etc.)
+# Mirrors the regex sketch in the search-db hand-off, but allows either
+# '-' or '+' after a leading digit prefix so '10+E3-X11:1' is a wire_tag.
+_WIRE_TAG_RE = re.compile(
+    r"^(?:\d+[-+])?-?[A-Z][A-Z0-9]*"
+    r"(?:-[A-Z0-9.]+)*"
+    r"(?:\+[A-Z0-9]+)?"
+    r":\w+$"
+)
+
+# component_id: starts with '-' + letter + digit (optional location
+# suffix '+XXX' or trailing '-tag').  Covers -CB1, -SG1+MHI,
+# -W1944.1, -SG1L2-PTM1+GCS.
+_COMPONENT_ID_RE = re.compile(
+    r"^-[A-Z][A-Z0-9]*\d+(?:\.\d+)*"
+    r"(?:-[A-Z0-9]+)*"
+    r"(?:\+[A-Z0-9]+)?$"
+)
+
+
+def classify_text_kind(text: str) -> str:
+    """Return one of 'wire_tag', 'xref', 'component_id', 'note', 'other'.
+
+    Strips any leading '*' (Excel escape) before classifying.
+    """
+    if not text:
+        return "other"
+    t = text[1:] if text.startswith("*") else text
+
+    if _XREF_RE.match(t):
+        return "xref"
+    if _WIRE_TAG_RE.match(t):
+        return "wire_tag"
+    if _COMPONENT_ID_RE.match(t):
+        return "component_id"
+    # Note: anything with at least one letter and length >= 2 that
+    # wasn't matched above.  Covers MAIN, HOUSE, PE, L1, BK, 120V,
+    # 3x12AWG, etc.
+    if len(t) >= 2 and any(c.isalpha() for c in t):
+        return "note"
+    return "other"
+
+
+def split_wirelabel_crossref(para: Dict, detections: List[Dict]
+                             ) -> Tuple[Optional[List[List[str]]],
+                                        Optional[List[List[Dict]]]]:
+    """Rule H: split a wire label glued to a sheet cross-ref.
+
+    Covers the '<wire label> / <sheet>.<area>' pattern where the '/'
+    may appear as its own token or be glued to the digits:
+        ['Q1', ':', '2', '/', '101.5']     -> 'Q1:2'   + '/101.5'
+        ['-Q1', ':', 'PE', '/101.4']        -> '-Q1:PE' + '/101.4'
+
+    Guards:
+      - Paragraph must not start with '=' (those are cross-refs
+        handled by Rules A/B).
+      - Tail after '/' must match the sheet cross-ref format
+        (digits.digits), so specs like '4160V3PHASE/60Hz' and
+        '3/0AWG' stay intact.
+      - Head must be non-empty (standalone '/101.5' is not split).
+
+    Returns (groups, per_group_glyphs=None). Caller performs the
+    standard word-to-glyph match to build tight sub-bboxes.
+    """
+    words = para.get("words", [])
+    if len(words) < 2:
+        return None, None
+    if words[0] == "=":
+        return None, None
+
+    split_idx = None
+    for i, w in enumerate(words):
+        if i == 0:
+            continue
+        if w == "/" and i + 1 < len(words):
+            if SHEET_REF_TAIL_RE.match(words[i + 1]):
+                split_idx = i
+                break
+        if SLASH_CROSSREF_TOKEN_RE.match(w):
+            split_idx = i
+            break
+
+    if split_idx is None or split_idx == 0:
+        return None, None
+
+    head_words = words[:split_idx]
+    tail_words = words[split_idx:]
+    if not head_words:
+        return None, None
+
+    # Return None for per_group_glyphs — the caller will run standard
+    # word-to-glyph matching against the detections inside the
+    # paragraph bbox.  Both glyph shapes are handled cleanly there:
+    # '/' as its own glyph, or '/101.5' as one glyph.
+    return [head_words, tail_words], None
+
+
+def split_glued_crossref_dash(para: Dict, detections: List[Dict]
+                              ) -> Tuple[Optional[List[List[str]]],
+                                         Optional[List[List[Dict]]]]:
+    """Rule J: split a single-token paragraph where Google glued a
+    slash cross-ref to an adjacent wire label via a spurious dash.
+
+    Target shape: '/NN.N-<anything>'  (exactly one word, matches
+    GLUED_XREF_DASH_RE).  Produces:
+       head = '/NN.N'
+       tail = everything after the dash (dash dropped)
+
+    Since the token is one glyph from Google, the sub-bboxes come
+    from a proportional character-count split — same technique as
+    Rule G.  Returns (groups, per_group_glyphs) or (None, None).
+    """
+    words = para.get("words", [])
+    if len(words) != 1:
+        return None, None
+    token = words[0]
+    m = GLUED_XREF_DASH_RE.match(token)
+    if not m:
+        return None, None
+
+    head_text = m.group(1)
+    tail_text = m.group(2)
+
+    # Find the glyph detection — should be the only one inside this
+    # paragraph's bbox with matching text.
+    candidates = words_inside_paragraph(detections, para)
+    glyph = None
+    for g in candidates:
+        if g["text"] == token:
+            glyph = g
+            break
+    if glyph is None:
+        return None, None
+
+    # Proportional character-count split.  The dropped '-' accounts
+    # for one character of the original token.
+    head_chars = len(head_text)
+    tail_chars = len(tail_text)
+    total_chars = len(token)  # head + 1 (dash) + tail
+
+    orientation = "vertical" if para["height"] > para["width"] * 2 else "horizontal"
+    if orientation == "horizontal":
+        total_w = glyph["width"]
+        head_w = total_w * head_chars // total_chars
+        tail_w = total_w * tail_chars // total_chars
+        dash_w = total_w - head_w - tail_w  # width of the dropped dash
+        head_glyph = {
+            "text": head_text,
+            "x": glyph["x"],
+            "y": glyph["y"],
+            "width": head_w,
+            "height": glyph["height"],
+        }
+        tail_glyph = {
+            "text": tail_text,
+            "x": glyph["x"] + head_w + dash_w,
+            "y": glyph["y"],
+            "width": tail_w,
+            "height": glyph["height"],
+        }
+    else:
+        # Vertical: reading bottom-to-top, head is at the bottom
+        # (higher y) and tail is at the top (lower y).
+        total_h = glyph["height"]
+        head_h = total_h * head_chars // total_chars
+        tail_h = total_h * tail_chars // total_chars
+        dash_h = total_h - head_h - tail_h
+        head_glyph = {
+            "text": head_text,
+            "x": glyph["x"],
+            "y": glyph["y"] + tail_h + dash_h,
+            "width": glyph["width"],
+            "height": head_h,
+        }
+        tail_glyph = {
+            "text": tail_text,
+            "x": glyph["x"],
+            "y": glyph["y"],
+            "width": glyph["width"],
+            "height": tail_h,
+        }
+
+    return [[head_text], [tail_text]], [[head_glyph], [tail_glyph]]
+
+
+def split_digit_groups(para: Dict, detections: List[Dict],
+                       threshold: int) -> Tuple[
+                           Optional[List[List[str]]], Optional[List[List[Dict]]]]:
+    """Rule F: split all-digit paragraphs at glyph gaps over threshold."""
+    words = para.get("words", [])
+    if not words or not all(w.isdigit() for w in words):
+        return None, None
+    if len(words) < 2:
+        return None, None
+
+    glyphs = words_inside_paragraph(detections, para)
+    if len(glyphs) < 2:
+        return None, None
+
+    orientation = "vertical" if para["height"] > para["width"] * 2 else "horizontal"
+    if orientation == "horizontal":
+        glyphs.sort(key=lambda g: g["x"])
+    else:
+        glyphs.sort(key=lambda g: g["y"])
+
+    groups = [[glyphs[0]]]
+    for i in range(1, len(glyphs)):
+        prev, curr = glyphs[i - 1], glyphs[i]
+        if orientation == "horizontal":
+            gap = curr["x"] - (prev["x"] + prev["width"])
+        else:
+            gap = curr["y"] - (prev["y"] + prev["height"])
+        if gap > threshold:
+            groups.append([curr])
+        else:
+            groups[-1].append(curr)
+
+    if len(groups) == 1:
+        return None, None
+
+    word_groups = [[g["text"] for g in grp] for grp in groups]
+    return word_groups, groups
+
+
+def _classify_for_fuzz(token: str, known_phases: Set[str],
+                       known_voltage: Set[str],
+                       known_locations: Set[str]) -> Optional[Set[str]]:
+    """Decide which known-set a token should be fuzz-checked against.
+
+    Only returns a set when the token's shape strongly suggests it
+    should be one of these specific labels. This is how we avoid
+    accidentally fuzz-correcting arbitrary text like 'MAIN' to 'N'.
+    """
+    # Location codes: start with '+', 4 chars total (+XXX)
+    if token.startswith("+") and len(token) == 4:
+        return known_locations
+    # Phase labels: 2 chars, starts with L or P
+    if len(token) == 2 and token[0] in ("L", "P", "N"):
+        return known_phases
+    # Voltage inputs: 2 chars, starts with V
+    if len(token) == 2 and token[0] == "V":
+        return known_voltage
+    return None
+
+
+def _fuzz_correct_paragraph(p: Dict, known_phases: Set[str],
+                            known_voltage: Set[str],
+                            known_locations: Set[str]) -> bool:
+    """Apply Rule C to a single paragraph's words in place.
+
+    Returns True if at least one correction was made.
+    """
+    words = p.get("words", [])
+    if not words:
+        return False
+
+    corrections = []
+    for i, w in enumerate(words):
+        target_set = _classify_for_fuzz(
+            w, known_phases, known_voltage, known_locations
+        )
+        if target_set is None:
+            continue
+        fix = fuzz_correct(w, target_set)
+        if fix is not None:
+            corrections.append((i, w, fix))
+
+    if not corrections:
+        return False
+
+    new_words = list(words)
+    for i, _old, fix in corrections:
+        new_words[i] = fix
+
+    p["words"] = new_words
+    p["text_nospace"] = "".join(new_words)
+    p["text_joined"] = " ".join(new_words)
+
+    # Record the corrections so downstream can audit
+    existing = p.get("fuzz_corrections", [])
+    existing.extend([{"index": i, "original": old, "corrected": fix}
+                     for i, old, fix in corrections])
+    p["fuzz_corrections"] = existing
+    return True
+
+
+def _try_all_rules(p: Dict, detections: List[Dict], sections: Set[str],
+                   digit_gap_threshold: int
+                   ) -> Tuple[Optional[List[List[str]]], Optional[str],
+                              Optional[List[List[Dict]]]]:
+    """Try each split rule on paragraph p in priority order.
+    Returns (groups, rule_name, per_group_glyphs) on the first fire,
+    or (None, None, None) if no rule fires."""
+    words = p.get("words", [])
+
+    # Rules A and B (word-level splits, no glyph info needed)
+    groups, rule = split_by_rules(words, sections)
+    if len(groups) > 1:
+        return groups, rule, None
+
+    # Rule G — multi-decimal tail
+    g_groups, g_glyphs = split_decimal_tail(p, detections, sections)
+    if g_groups is not None:
+        return g_groups, "G", g_glyphs
+
+    # Rule H — wire label + sheet cross-ref
+    h_groups, h_glyphs = split_wirelabel_crossref(p, detections)
+    if h_groups is not None:
+        return h_groups, "H", h_glyphs
+
+    # Rule J — single-token '/NN.N-<anything>' glue
+    j_groups, j_glyphs = split_glued_crossref_dash(p, detections)
+    if j_groups is not None:
+        return j_groups, "J", j_glyphs
+
+    # Rule F — pure-digit gap split
+    f_groups, f_glyphs = split_digit_groups(p, detections, digit_gap_threshold)
+    if f_groups is not None:
+        return f_groups, "F", f_glyphs
+
+    return None, None, None
+
+
+def _split_recursively(p: Dict, detections: List[Dict], sections: Set[str],
+                       digit_gap_threshold: int,
+                       depth: int = 0, max_depth: int = 10
+                       ) -> List[Dict]:
+    """Apply split rules to p, then recurse into each sub-paragraph.
+
+    Keeps splitting until no rule fires or max_depth is reached.
+    This is what lets Rule G run on sub-groups produced by Rule A
+    (e.g. '=11/2.20=11/2.20' -> two '=11/2.20' -> each becomes
+    '=11/2.2' + '0').
+    """
+    if depth >= max_depth:
+        # Safety guard; in practice rules strictly shrink the input
+        return [{**p, "rule": p.get("rule", ""),
+                 "tight": p.get("tight", False)}]
+
+    groups, rule, per_group_glyphs = _try_all_rules(
+        p, detections, sections, digit_gap_threshold
+    )
+
+    if groups is None:
+        # No rule fired — return p with defaults filled in
+        unchanged = {**p}
+        unchanged.setdefault("rule", "")
+        unchanged.setdefault("tight", False)
+        return [unchanged]
+
+    # A rule fired — build sub-paragraphs
+    if per_group_glyphs is None:
+        candidates = words_inside_paragraph(detections, p)
+        per_group_glyphs = match_words_to_groups(groups, candidates)
+
+    result = []
+    for group_idx, (group, glyphs) in enumerate(zip(groups, per_group_glyphs)):
+        bbox = compute_sub_bbox(glyphs)
+        if bbox is None:
+            # Fallback — evenly divide the parent bbox along the major axis
+            n = len(groups)
+            frac_h = p["height"] // n
+            bbox = (p["x"], p["y"] + group_idx * frac_h, p["width"], frac_h)
+            tight = False
+        else:
+            tight = True
+        x, y, w, h = bbox
+
+        sub_p = {
+            "text_nospace": "".join(group),
+            "text_joined": " ".join(group),
+            "words": group,
+            "word_count": len(group),
+            "x": x, "y": y, "width": w, "height": h,
+            "orientation": "vertical" if h > w * 2 else "horizontal",
+            "rule": rule,
+            "tight": tight,
+        }
+
+        # Recurse — try to split this sub-paragraph further
+        result.extend(_split_recursively(
+            sub_p, detections, sections, digit_gap_threshold,
+            depth=depth + 1, max_depth=max_depth
+        ))
+
+    return result
+
+
+def apply_filter(paragraphs: List[Dict], detections: List[Dict],
+                 sections: Set[str],
+                 locations: Optional[Set[str]] = None,
+                 digit_gap_threshold: int = DEFAULT_DIGIT_GAP_THRESHOLD_PX
+                 ) -> List[Dict]:
+    """Apply all split rules to the paragraph list, recursively.
+
+    Rules are applied in priority order (A, B, G, H, F), and whenever
+    a rule fires it is tried again on each resulting sub-paragraph.
+    This ensures e.g. Rule G cleans up '2.20' tails left behind by
+    Rule A splits.  Rule C (fuzz correction) runs as a final pass on
+    every surviving paragraph.
+
+    Returns a new list of filtered paragraphs. Each entry has the
+    standard paragraph fields (text_nospace, text_joined, words,
+    x, y, width, height, orientation) plus:
+      - origin_idx : index into the original paragraph list
+      - sub_idx    : 0..N serial within an origin
+      - rule       : '' if unchanged, else the last rule that split
+                     this sub-paragraph (A/B/F/G/H)
+      - tight      : True if bbox came from glyph detections
+      - fuzz_corrections : list of {index, original, corrected} entries
+                           if Rule C corrected any tokens
+
+    Args:
+        locations: Known location codes; used by Rule C fuzz correction.
+    """
+    known_locations = locations or set()
+
+    out = []
+    for orig_idx, p in enumerate(paragraphs):
+        sub_paragraphs = _split_recursively(
+            p, detections, sections, digit_gap_threshold
+        )
+        for sub_idx, sub_p in enumerate(sub_paragraphs):
+            sub_p["origin_idx"] = orig_idx
+            sub_p["sub_idx"] = sub_idx
+            out.append(sub_p)
+
+    # Rule C — fuzz-correct OCR errors against known label sets.
+    for p in out:
+        _fuzz_correct_paragraph(
+            p,
+            KNOWN_PHASES,
+            KNOWN_VOLTAGE_INPUTS,
+            known_locations,
+        )
+
+    # Annotate each paragraph with text_normalized (clean, no Excel
+    # escape — same as text_nospace) and text_kind classification.
+    # text_normalized is a convenience for programmatic consumers like
+    # search-db so they don't have to strip the '*' prefix themselves.
+    for p in out:
+        p["text_normalized"] = p.get("text_nospace", "")
+        p["text_kind"] = classify_text_kind(p["text_normalized"])
+
+    return out

@@ -35,11 +35,20 @@ class PDFRenderer:
         self.cache_dir.mkdir(exist_ok=True)
         self.boundaries = load_boundaries(boundary_path)
 
-    def _cache_path(self, pdf_path: str, page_num: int, suffix: str = "") -> Path:
-        """Compute cache file path for a rendered page"""
+    def _cache_path(self, pdf_path: str, page_num: int, suffix: str = "",
+                    dpi: int = None) -> Path:
+        """Compute cache file path for a rendered page.
+
+        `dpi` is included in the filename when provided so that renders
+        at different resolutions don't collide in the cache. Callers
+        that don't know the DPI (e.g. is_cached() checks that pre-date
+        the render) can omit it — the cache lookup will then match
+        against the naive filename.
+        """
         stem = Path(pdf_path).stem
         tag = f"_{suffix}" if suffix else ""
-        return self.cache_dir / f"{stem}_page_{page_num}{tag}.png"
+        dpi_tag = f"_{dpi}dpi" if dpi else ""
+        return self.cache_dir / f"{stem}_page_{page_num}{dpi_tag}{tag}.png"
 
     def get_page_count(self, pdf_path: str) -> int:
         """Get the number of pages in a PDF"""
@@ -60,7 +69,7 @@ class PDFRenderer:
         Returns:
             Path to the rendered PNG file
         """
-        cache_path = self._cache_path(pdf_path, page_num)
+        cache_path = self._cache_path(pdf_path, page_num, dpi=dpi)
         if cache_path.exists():
             return str(cache_path)
 
@@ -91,8 +100,8 @@ class PDFRenderer:
         Returns:
             Dict with 'box_a' and 'box_b' image paths
         """
-        cache_a = self._cache_path(pdf_path, page_num, "red_a")
-        cache_b = self._cache_path(pdf_path, page_num, "red_b")
+        cache_a = self._cache_path(pdf_path, page_num, "red_a", dpi=dpi)
+        cache_b = self._cache_path(pdf_path, page_num, "red_b", dpi=dpi)
 
         if cache_a.exists() and cache_b.exists():
             return {"box_a": str(cache_a), "box_b": str(cache_b)}
@@ -125,7 +134,7 @@ class PDFRenderer:
         Returns:
             Path to the cropped schematic area PNG
         """
-        cache_path = self._cache_path(pdf_path, page_num, "schematic")
+        cache_path = self._cache_path(pdf_path, page_num, "schematic", dpi=dpi)
         if cache_path.exists():
             return str(cache_path)
 
