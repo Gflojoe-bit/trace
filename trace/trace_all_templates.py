@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""
+Run every seed from every template (CB + PB) and draw them all on one image.
+
+Used to see how the tracer behaves on a full sheet before we add support
+for dashed-line traces. PB seeds will currently dead-end at the dashed
+ground wire — that's expected and what we want to see.
+"""
+import cv2
+import argparse
+from pathlib import Path
+
+from crosshair_tracer import Crosshair, find_center, ORIENT, DOT_RADIUS
+from trace_from_seed import trace_slope
+from templates import (
+    load_text_anchors, find_anchors, find_anchors_by_prefix,
+    find_anchors_by_regex, find_anchors_by_any_regex,
+    resolve_template, resolve_xref_template, resolve_terminal_template,
+    resolve_pe_busbar_template, resolve_ct_template,
+    resolve_pe_wire_label_template,
+    find_shared_row_ys, _collect_terminal_like_anchors,
+    find_dense_label_zones,
+    CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
+    PE_TEMPLATE, PE_BUSBAR_TEMPLATE, CT_TEMPLATE, PE_WIRE_LABEL_TEMPLATE,
+    _xref_seed_id, _terminal_seed_id, _pe_seed_id, _ct_seed_id,
+    _pe_wire_seed_id,
+)
+
+
+# Distinct colors per seed group
+CB_COLORS = {
+    'L1': (255, 100,   0),  # blue
+    'L2': (  0, 255,   0),  # green
+    'L3': (  0,   0, 255),  # red
+}
+PB_COLORS = {
+    'top':    (255,   0, 255),  # magenta
+    'right':  (255, 200,   0),  # orange-cyan
+    'bottom': (  0, 200, 255),  # yellow
+}
+XREF_COLORS = {
+    'left':   (255, 255, 100),  # cyan-ish
+    'right':  (255, 255, 100),
+    'top':    (100, 255, 255),  # yellow-ish
+    'bottom': (100, 255, 255),
+}
+TERM_COLORS = {
+    'up':    (150, 255, 150),
+    'down':  (150, 255, 150),
+    'left':  (255, 150, 255),
+    'right': (255, 150, 255),
+}
+PE_COLORS = {
+    'up':    (0, 150, 255),    # orange
+    'down':  (0, 150, 255),
+    'left':  (0, 150, 255),
+    'right': (0, 150, 255),
+}
+CT_COLORS = {
+    'up':    (200, 100, 255),   # pink/violet
+    'down':  (200, 100, 255),
+}
+BRANCH_COLOR = (0, 255, 255)
+
+
+def trace_one(binary, ch, sx, sy, sdir, label,
+              allow_dashed=False, short_arm=False, mute_zones=None):
+    H, W = binary.shape
+    if not (0 <= sx < W and 0 <= sy < H):
+        # Seed landed outside the image — likely a label near a crop edge.
+        return {
+            'label':  label,
+            'seed':   (sx, sy),
+            'dir':    sdir,
+            'paths':  [],
+            'events': [{'type': 'out_of_bounds', 'x': sx, 'y': sy}],
+            'branches': [],
+        }
+    cx, cy = find_center(binary, sx, sy, ORIENT[sdir])
+    paths, events, branches = trace_slope(
+        binary, cx, cy, sdir, ch, label,
+        allow_dashed=allow_dashed, short_arm=short_arm,
+        mute_zones=mute_zones)
+    return {
+        'label': label,
+        'seed':  (cx, cy),
+        'dir':   sdir,
+        'paths': paths,
+        'events': events,
+        'branches': branches,
+    }
+
+
+def draw_result(vis, r, color, thickness):
+    for seg in r['paths']:
+        for j in range(len(seg) - 1):
+            cv2.line(vis, seg[j], seg[j + 1], color, thickness)
+    if r['paths']:
+        cv2.drawMarker(vis, r['paths'][0][0], (0, 255, 255),
+                       cv2.MARKER_STAR, 18, 3)
+    for ev in r['events']:
+        if 'x' not in ev or 'y' not in ev:
+            continue
+        pos = (ev['x'], ev['y'])
+        t = ev['type']
+        if t == 'dot':
+            cv2.circle(vis, pos, DOT_RADIUS, (0, 0, 255), 2)
+        elif t == 'corner':
+            cv2.circle(vis, pos, 8, (0, 165, 255), -1)
+        elif t == 'T_terminate':
+            cv2.drawMarker(vis, pos, (0, 0, 255),
+                           cv2.MARKER_DIAMOND, 20, 3)
+        elif t == 'stub_end':
+            cv2.drawMarker(vis, pos, (0, 0, 255),
+                           cv2.MARKER_SQUARE, 20, 3)
+        elif t == 'blade':
+            cv2.drawMarker(vis, pos, (255, 0, 255),
+                           cv2.MARKER_STAR, 30, 4)
+            cv2.putText(vis, 'BLADE', (pos[0] + 18, pos[1] + 5),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2)
+        elif t == 'label':
+            cv2.circle(vis, pos, 10, (0, 255, 255), 2)
+        elif t == 'dead_end':
+            cv2.drawMarker(vis, pos, (0, 0, 255),
+                           cv2.MARKER_CROSS, 18, 3)
+        elif t == 'fuse_enter':
+            cv2.drawMarker(vis, pos, (255, 100, 255),
+                           cv2.MARKER_TRIANGLE_DOWN, 14, 2)
+        elif t == 'fuse_exit':
+            cv2.drawMarker(vis, pos, (255, 100, 255),
+                           cv2.MARKER_TRIANGLE_UP, 14, 2)
+    for b in r['branches']:
+        cv2.circle(vis, (b['x'], b['y']), 6, BRANCH_COLOR, -1)
+
+
+def print_summary(group, results):
+    print(f"\n=== {group} ===")
+    fmt = (f"{'seed':>14s}  {'segs':>4s}  {'dots':>4s}  {'lbls':>4s}  "
+           f"{'corn':>4s}  {'br':>3s}  {'fuse':>4s}  {'blades':>6s}  {'stop':>12s}")
+    print(fmt)
+    print('-' * 80)
+    for r in results:
+        events = r['events']
+        dots = len([e for e in events if e['type'] == 'dot'])
+        lbls = len([e for e in events if e['type'] == 'label'])
+        corn = len([e for e in events if e['type'] == 'corner'])
+        fuse = len([e for e in events if e['type'] == 'fuse_enter'])
+        blades = len([e for e in events if e['type'] == 'blade'])
+        br = len(r['branches'])
+        stop = events[-1]['type'] if events else 'max'
+        print(f"{r['label']:>14s}  {len(r['paths']):>4d}  {dots:>4d}  "
+              f"{lbls:>4d}  {corn:>4d}  {br:>3d}  {fuse:>4d}  "
+              f"{blades:>6d}  {stop:>12s}")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--image', default='pipeline_500dpi/10_sheet_101.png')
+    ap.add_argument('--csv',   default='pipeline_500dpi/10_sheet_101_paragraphs.csv')
+    ap.add_argument('--output', default='pipeline_500dpi/all_templates_trace.png')
+    args = ap.parse_args()
+
+    img = cv2.imread(args.image)
+    if img is None:
+        print(f'cannot load {args.image}')
+        return
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    _, binary = cv2.threshold(gray, 140, 255, cv2.THRESH_BINARY_INV)
+    ch = Crosshair()
+
+    anchors = load_text_anchors(args.csv)
+    shared_rows = find_shared_row_ys(_collect_terminal_like_anchors(anchors))
+    mute_zones = find_dense_label_zones(anchors)
+    print(f'Image: {img.shape[1]}x{img.shape[0]}')
+    if shared_rows:
+        print(f'Shared rows (boundary/bus): {sorted(shared_rows)}')
+    if mute_zones:
+        print(f'Dense-label mute zones ({len(mute_zones)}):')
+        for i, (xl, xh, yl, yh) in enumerate(mute_zones):
+            print(f'  zone {i}: x={xl}-{xh}  y={yl}-{yh}')
+
+    # === CB trace ===
+    cb_results = []
+    for cb_anchor in find_anchors(anchors, CB_TEMPLATE['label_text']):
+        tpl = resolve_template(CB_TEMPLATE, cb_anchor)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            cb_results.append(trace_one(binary, ch, sx, sy, sdir, name,
+                                        mute_zones=mute_zones))
+
+    # === PB trace ===
+    pb_results = []
+    for pb_anchor in find_anchors_by_prefix(anchors, PB_TEMPLATE['label_prefix']):
+        pb_id = pb_anchor['text'].lstrip('-')
+        tpl = resolve_template(PB_TEMPLATE, pb_anchor)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            pb_results.append(trace_one(binary, ch, sx, sy, sdir, f'{pb_id}_{name}',
+                                        mute_zones=mute_zones))
+
+    # === XREF trace ===
+    xref_results = []
+    xref_counts = {}
+    for xr_anchor in find_anchors_by_regex(anchors, XREF_TEMPLATE['label_regex']):
+        base_id = _xref_seed_id(xr_anchor['text'])
+        xref_counts[base_id] = xref_counts.get(base_id, 0) + 1
+        instance_id = (base_id if xref_counts[base_id] == 1
+                       else f'{base_id}__{xref_counts[base_id]}')
+        tpl = resolve_xref_template(XREF_TEMPLATE, xr_anchor, binary=binary)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            xref_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                mute_zones=mute_zones))
+
+    # === TERMINAL trace ===
+    term_results = []
+    term_counts = {}
+    for tm_anchor in find_anchors_by_any_regex(
+            anchors, TERMINAL_TEMPLATE['label_regexes']):
+        base_id = _terminal_seed_id(tm_anchor['text'])
+        term_counts[base_id] = term_counts.get(base_id, 0) + 1
+        instance_id = (base_id if term_counts[base_id] == 1
+                       else f'{base_id}__{term_counts[base_id]}')
+        tpl = resolve_terminal_template(TERMINAL_TEMPLATE, tm_anchor, binary=binary, ch=ch, shared_row_ys=shared_rows)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            term_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                mute_zones=mute_zones))
+
+    # === PE trace ===
+    pe_results = []
+    pe_counts = {}
+    pe_allow_dashed = PE_TEMPLATE.get('allow_dashed', False)
+    for pe_anchor in find_anchors_by_regex(anchors, PE_TEMPLATE['label_regex']):
+        base_id = _pe_seed_id(pe_anchor['text'])
+        pe_counts[base_id] = pe_counts.get(base_id, 0) + 1
+        instance_id = (base_id if pe_counts[base_id] == 1
+                       else f'{base_id}__{pe_counts[base_id]}')
+        tpl = resolve_terminal_template(PE_TEMPLATE, pe_anchor, binary=binary, ch=ch, shared_row_ys=shared_rows)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            pe_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                allow_dashed=pe_allow_dashed, mute_zones=mute_zones))
+
+    # === CT trace ===
+    ct_results = []
+    ct_counts = {}
+    ct_allow_dashed = CT_TEMPLATE.get('allow_dashed', False)
+    ct_short_arm    = CT_TEMPLATE.get('short_arm',    False)
+    for ct_anchor in find_anchors_by_regex(anchors, CT_TEMPLATE['label_regex']):
+        base_id = _ct_seed_id(ct_anchor['text'])
+        ct_counts[base_id] = ct_counts.get(base_id, 0) + 1
+        instance_id = (base_id if ct_counts[base_id] == 1
+                       else f'{base_id}__{ct_counts[base_id]}')
+        tpl = resolve_ct_template(CT_TEMPLATE, ct_anchor, binary)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            ct_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                allow_dashed=ct_allow_dashed,
+                short_arm=ct_short_arm, mute_zones=mute_zones))
+
+    # === PE-busbar trace ===
+    busbar_results = []
+    busbar_counts = {}
+    busbar_allow_dashed = PE_BUSBAR_TEMPLATE.get('allow_dashed', False)
+    for pb_anchor in find_anchors_by_regex(anchors, PE_BUSBAR_TEMPLATE['label_regex']):
+        base_id = _pe_seed_id(pb_anchor['text'])
+        busbar_counts[base_id] = busbar_counts.get(base_id, 0) + 1
+        instance_id = (base_id if busbar_counts[base_id] == 1
+                       else f'{base_id}__{busbar_counts[base_id]}')
+        tpl = resolve_pe_busbar_template(PE_BUSBAR_TEMPLATE, pb_anchor)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            busbar_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                allow_dashed=busbar_allow_dashed, mute_zones=mute_zones))
+
+    # === PE-wire-label trace (10HTR1PE, -Q1:PE, etc.) ===
+    pew_results = []
+    pew_counts = {}
+    pew_allow_dashed = PE_WIRE_LABEL_TEMPLATE.get('allow_dashed', False)
+    for pew_anchor in find_anchors_by_regex(
+            anchors, PE_WIRE_LABEL_TEMPLATE['label_regex']):
+        base_id = _pe_wire_seed_id(pew_anchor['text'])
+        pew_counts[base_id] = pew_counts.get(base_id, 0) + 1
+        instance_id = (base_id if pew_counts[base_id] == 1
+                       else f'{base_id}__{pew_counts[base_id]}')
+        tpl = resolve_pe_wire_label_template(
+            PE_WIRE_LABEL_TEMPLATE, pew_anchor, binary=binary,
+            shared_row_ys=shared_rows)
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            pew_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                allow_dashed=pew_allow_dashed, mute_zones=mute_zones))
+
+    print_summary('CB template', cb_results)
+    print_summary('PB template', pb_results)
+    print_summary('XREF template', xref_results)
+    print_summary('TERM template', term_results)
+    print_summary('PE template', pe_results)
+    print_summary('PE-busbar template', busbar_results)
+    print_summary('PE-wire-label template', pew_results)
+    print_summary('CT template', ct_results)
+
+    # === Render combined visualization ===
+    vis = img.copy()
+    for r in cb_results:
+        wire = r['label'].split('_')[0]      # L1, L2, L3
+        side = r['label'].split('_')[1]      # top, bot
+        color = CB_COLORS.get(wire, (200, 200, 200))
+        thickness = 4 if side == 'top' else 2
+        draw_result(vis, r, color, thickness)
+    for r in pb_results:
+        kind = r['label'].split('_')[-1]     # top, right, bottom
+        color = PB_COLORS.get(kind, (200, 200, 200))
+        draw_result(vis, r, color, 4)
+    for r in xref_results:
+        kind = r['label'].split('_')[-1]     # left, right, top, bottom
+        color = XREF_COLORS.get(kind, (200, 200, 200))
+        draw_result(vis, r, color, 3)
+    for r in term_results:
+        kind = r['label'].split('_')[-1]     # up, down, left, right
+        color = TERM_COLORS.get(kind, (200, 200, 200))
+        draw_result(vis, r, color, 2)
+    for r in pe_results:
+        kind = r['label'].split('_')[-1]
+        color = PE_COLORS.get(kind, (200, 200, 200))
+        draw_result(vis, r, color, 3)
+    for r in busbar_results:
+        kind = r['label'].split('_')[-1]
+        color = PE_COLORS.get(kind, (200, 200, 200))
+        draw_result(vis, r, color, 3)
+    for r in pew_results:
+        # Slightly different shade to distinguish wire-label traces from
+        # terminal PE traces.
+        draw_result(vis, r, (50, 200, 255), 3)
+    for r in ct_results:
+        kind = r['label'].split('_')[-1]
+        color = CT_COLORS.get(kind, (200, 200, 200))
+        draw_result(vis, r, color, 3)
+
+    Path(args.output).parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(args.output, vis)
+    print(f'\nSaved: {args.output}')
+
+
+if __name__ == '__main__':
+    main()
