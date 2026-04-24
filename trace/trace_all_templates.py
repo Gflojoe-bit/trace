@@ -8,6 +8,7 @@ ground wire — that's expected and what we want to see.
 """
 import cv2
 import argparse
+import json
 from pathlib import Path
 
 from crosshair_tracer import Crosshair, find_center, ORIENT, DOT_RADIUS
@@ -153,11 +154,47 @@ def print_summary(group, results):
               f"{blades:>6d}  {stop:>12s}")
 
 
+def result_to_segment(r, kind):
+    """Flatten one trace result into a JSON-serializable segment record.
+
+    The tracer returns a list of path segments (corners split the trace into
+    multiple polylines); we keep each as a sub-path so the mapper can see the
+    corner geometry. Events and branches travel through verbatim — any
+    ints wrapped by numpy are coerced so json.dump doesn't blow up.
+    """
+    def _py(v):
+        try:
+            return v.item()
+        except AttributeError:
+            return v
+
+    sub_paths = [[[int(_py(x)), int(_py(y))] for (x, y) in seg]
+                 for seg in r['paths']]
+    flat_events = []
+    for ev in r['events']:
+        flat_events.append({k: _py(v) for k, v in ev.items()})
+    flat_branches = []
+    for b in r['branches']:
+        flat_branches.append({k: _py(v) for k, v in b.items()})
+    sx, sy = r['seed']
+    return {
+        'kind':      kind,
+        'seed_id':   r['label'],
+        'seed_pos':  [int(_py(sx)), int(_py(sy))],
+        'seed_dir':  r['dir'],
+        'sub_paths': sub_paths,
+        'events':    flat_events,
+        'branches':  flat_branches,
+    }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--image', default='pipeline_500dpi/10_sheet_101.png')
     ap.add_argument('--csv',   default='pipeline_500dpi/10_sheet_101_paragraphs.csv')
     ap.add_argument('--output', default='pipeline_500dpi/all_templates_trace.png')
+    ap.add_argument('--segments-json',
+                    help='If set, write per-seed segment records here as JSON')
     args = ap.parse_args()
 
     img = cv2.imread(args.image)
@@ -339,6 +376,27 @@ def main():
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(args.output, vis)
     print(f'\nSaved: {args.output}')
+
+    if args.segments_json:
+        segments = []
+        for r in cb_results:      segments.append(result_to_segment(r, 'CB'))
+        for r in pb_results:      segments.append(result_to_segment(r, 'PB'))
+        for r in xref_results:    segments.append(result_to_segment(r, 'XREF'))
+        for r in term_results:    segments.append(result_to_segment(r, 'TERM'))
+        for r in pe_results:      segments.append(result_to_segment(r, 'PE'))
+        for r in busbar_results:  segments.append(result_to_segment(r, 'PE_BUSBAR'))
+        for r in pew_results:     segments.append(result_to_segment(r, 'PE_WIRE_LABEL'))
+        for r in ct_results:      segments.append(result_to_segment(r, 'CT'))
+        out_path = Path(args.segments_json)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(out_path, 'w') as f:
+            json.dump({
+                'image':    args.image,
+                'width':    img.shape[1],
+                'height':   img.shape[0],
+                'segments': segments,
+            }, f)
+        print(f'Saved: {out_path}  ({len(segments)} segments)')
 
 
 if __name__ == '__main__':
