@@ -57,7 +57,7 @@ def cmd_net(args):
         (sheet_id, net_id),
     ).fetchone()
     members = conn.execute(
-        """SELECT s.seed_id, s.kind, s.direction, s.x, s.y,
+        """SELECT s.seed_id, s.kind, s.direction, s.x, s.y, s.grid_column, s.wire_tag,
                   x.tgt_section, x.tgt_page, x.tgt_pin, x.kind AS xref_kind
            FROM seeds s
            LEFT JOIN xref_targets x USING(sheet_id, seed_id)
@@ -84,8 +84,9 @@ def cmd_net(args):
             tgt = f"  → /{m['tgt_page']}.{m['tgt_pin']}"
         elif m["xref_kind"] == "cross_section":
             tgt = f"  → ={m['tgt_section']}/{m['tgt_page']}.{m['tgt_pin']}"
+        wire = f"  [{m['wire_tag']}]" if m["wire_tag"] else ""
         print(f"    [{m['kind']:<14}] {m['seed_id']:<32}  "
-              f"({m['x']},{m['y']}){tgt}")
+              f"({m['x']},{m['y']}) col={m['grid_column']}{wire}{tgt}")
     if buses:
         print("  buses:")
         for b in buses:
@@ -98,7 +99,7 @@ def cmd_net(args):
 
 
 def _find_symmetric_xrefs(conn, src_sheet_section: int, src_sheet_name: str,
-                          src_grid_column: int | None,
+                          src_grid_column: int | None, src_wire_tag: str | None,
                           tgt_section: int | None, tgt_page: int, tgt_pin: str,
                           xref_kind: str):
     """Grid-column pairing per sheet convention (the `/NNN.C` suffix is the
@@ -129,7 +130,7 @@ def _find_symmetric_xrefs(conn, src_sheet_section: int, src_sheet_name: str,
     src_col_str = str(src_grid_column)
     if xref_kind == "same":
         back = conn.execute(
-            """SELECT s.seed_id, s.net_id, s.grid_column
+            """SELECT s.seed_id, s.net_id, s.grid_column, s.wire_tag
                FROM xref_targets x JOIN seeds s USING(sheet_id, seed_id)
                WHERE x.sheet_id=? AND x.kind='same'
                  AND x.tgt_page=? AND x.tgt_pin=?
@@ -138,7 +139,7 @@ def _find_symmetric_xrefs(conn, src_sheet_section: int, src_sheet_name: str,
         ).fetchall()
     else:
         back = conn.execute(
-            """SELECT s.seed_id, s.net_id, s.grid_column
+            """SELECT s.seed_id, s.net_id, s.grid_column, s.wire_tag
                FROM xref_targets x JOIN seeds s USING(sheet_id, seed_id)
                WHERE x.sheet_id=? AND x.kind='cross_section'
                  AND x.tgt_section=? AND x.tgt_page=? AND x.tgt_pin=?
@@ -146,6 +147,12 @@ def _find_symmetric_xrefs(conn, src_sheet_section: int, src_sheet_name: str,
             (tgt_sheet["sheet_id"], src_sheet_section, int(src_sheet_name),
              src_col_str, tgt_col),
         ).fetchall()
+
+    # Tiebreaker: if src has a wire_tag, prefer matches that share it.
+    if src_wire_tag and len(back) > 1:
+        tag_match = [b for b in back if b["wire_tag"] == src_wire_tag]
+        if tag_match:
+            return tgt_sheet, tag_match
     return tgt_sheet, back
 
 
@@ -171,7 +178,7 @@ def cmd_follow(args):
         visited_nets.add((sheet_id, net_id))
 
         members = conn.execute(
-            """SELECT s.seed_id, s.kind, s.grid_column,
+            """SELECT s.seed_id, s.kind, s.grid_column, s.wire_tag,
                       x.tgt_section, x.tgt_page, x.tgt_pin, x.kind AS xref_kind
                FROM seeds s
                LEFT JOIN xref_targets x USING(sheet_id, seed_id)
@@ -183,7 +190,8 @@ def cmd_follow(args):
         print(f"  ▸ sheet {sheet_name}  net_id={net_id}  ({len(members)} seeds)")
         for m in members:
             col_tag = f" col={m['grid_column']}" if m["grid_column"] else ""
-            line = f"      [{m['kind']:<14}] {m['seed_id']}{col_tag}"
+            wire_tag = f" {m['wire_tag']}" if m["wire_tag"] else ""
+            line = f"      [{m['kind']:<14}] {m['seed_id']}{col_tag}{wire_tag}"
             if m["xref_kind"] is None:
                 print(line)
                 continue
@@ -192,7 +200,7 @@ def cmd_follow(args):
             else:
                 tgt_desc = f"={m['tgt_section']}/{m['tgt_page']}.{m['tgt_pin']}"
             tgt_sheet, back = _find_symmetric_xrefs(
-                conn, section, sheet_name, m["grid_column"],
+                conn, section, sheet_name, m["grid_column"], m["wire_tag"],
                 m["tgt_section"], m["tgt_page"], m["tgt_pin"], m["xref_kind"],
             )
             if tgt_sheet is None:

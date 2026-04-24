@@ -26,6 +26,7 @@ DROP TABLE IF EXISTS net_members;
 DROP TABLE IF EXISTS net_buses;
 DROP TABLE IF EXISTS net_dots;
 DROP TABLE IF EXISTS grid_columns;
+DROP TABLE IF EXISTS wire_tags;
 
 CREATE TABLE sheets (
     sheet_id   INTEGER PRIMARY KEY,
@@ -56,8 +57,18 @@ CREATE TABLE seeds (
     x           INTEGER,
     y           INTEGER,
     grid_column INTEGER,
+    wire_tag    TEXT,
     net_id      INTEGER,
     PRIMARY KEY (sheet_id, seed_id)
+);
+
+CREATE TABLE wire_tags (
+    sheet_id    INTEGER NOT NULL,
+    text        TEXT NOT NULL,
+    x           INTEGER,
+    y           INTEGER,
+    orientation TEXT,
+    grid_column INTEGER
 );
 
 CREATE TABLE xref_targets (
@@ -137,9 +148,11 @@ CREATE TABLE net_dots (
 CREATE INDEX idx_seeds_base_id ON seeds(base_id);
 CREATE INDEX idx_seeds_net     ON seeds(sheet_id, net_id);
 CREATE INDEX idx_seeds_col     ON seeds(sheet_id, grid_column);
+CREATE INDEX idx_seeds_wire    ON seeds(sheet_id, wire_tag);
 CREATE INDEX idx_xref_target   ON xref_targets(tgt_section, tgt_page, tgt_pin);
 CREATE INDEX idx_att_dst       ON seed_attachments(sheet_id, dst_seed_id);
 CREATE INDEX idx_junc_seed     ON junctions(sheet_id, seed_id);
+CREATE INDEX idx_wire_col      ON wire_tags(sheet_id, grid_column);
 """
 
 
@@ -152,6 +165,71 @@ def _column_of(x: int | None, width: int) -> int | None:
     col_width = width / N_COLS
     col = int(x // col_width) + 1
     return max(1, min(N_COLS, col))
+
+
+def _load_wire_tags(folder: Path, sheet_name: str, section: int, width: int) -> list[dict]:
+    """Read paragraphs CSV and keep only text_kind='wire_tag' rows.
+
+    The CSV lives next to the rendered image, e.g.
+        pipeline_500dpi/10_sheet_102_paragraphs.csv
+    We resolve it via sibling of the image_path stored in nets.json.
+    """
+    import csv
+    # folder is /extraction_sheet_<name>/; the CSV is in pipeline_500dpi/.
+    candidates = [
+        folder.parent / "pipeline_500dpi" / f"{section}_sheet_{sheet_name}_paragraphs.csv",
+    ]
+    csv_path = next((p for p in candidates if p.exists()), None)
+    if csv_path is None:
+        return []
+    tags = []
+    with open(csv_path) as f:
+        for row in csv.DictReader(f):
+            if row.get("text_kind") != "wire_tag":
+                continue
+            try:
+                cx, cy = int(row["center_x"]), int(row["center_y"])
+            except (KeyError, ValueError):
+                continue
+            tags.append({
+                "text": row.get("text_normalized") or row.get("text_nospace", ""),
+                "x": cx,
+                "y": cy,
+                "orientation": row.get("orientation", ""),
+                "grid_column": _column_of(cx, width),
+            })
+    return tags
+
+
+def _match_wire_tag(seed_x: int, seed_y: int, seed_col: int | None,
+                    tags: list[dict]) -> str | None:
+    """Pick the wire_tag that stacks directly above/below the seed.
+
+    The label and its XREF arrow share an x-column-stack on the sheet, so
+    rank candidates by |dx| (x-distance) within the same grid_column. Accept
+    the closest if it's within ~60 px AND clearly closer than the runner-up
+    in x.
+    """
+    if not tags:
+        return None
+    # Wire label stacks directly above/below its XREF. Require tight x
+    # alignment (|dx| <= 60) and vertical proximity (|dy| <= 400) so that
+    # top-of-sheet and bottom-of-sheet label stacks in the same column don't
+    # collide. grid_column is too coarse — labels straddling a column
+    # boundary (e.g. x=1291 vs x=1306) still belong to the same XREF stack.
+    cands = [t for t in tags if abs(t["y"] - seed_y) <= 400]
+    if not cands:
+        return None
+    cands.sort(key=lambda t: abs(t["x"] - seed_x))
+    best = cands[0]
+    best_dx = abs(best["x"] - seed_x)
+    if best_dx > 60:
+        return None
+    if len(cands) > 1:
+        runner_dx = abs(cands[1]["x"] - seed_x)
+        if runner_dx < best_dx * 2:
+            return None
+    return best["text"]
 
 
 SHEET_DIR_RE = re.compile(r"^extraction_sheet_(\w+)$")
@@ -223,6 +301,15 @@ def populate(conn: sqlite3.Connection, root: Path) -> dict:
                 )
                 stats["grid_columns"] += 1
 
+        wire_tags = _load_wire_tags(folder, name, section, width)
+        for t in wire_tags:
+            cur.execute(
+                "INSERT INTO wire_tags (sheet_id, text, x, y, orientation, grid_column) VALUES (?,?,?,?,?,?)",
+                (sheet_id, t["text"], t["x"], t["y"], t["orientation"], t["grid_column"]),
+            )
+        stats.setdefault("wire_tags", 0)
+        stats["wire_tags"] += len(wire_tags)
+
         # seed -> net_id lookup built from nets.seed_ids
         seed_to_net = {}
         for net in nets_doc["nets"]:
@@ -258,12 +345,16 @@ def populate(conn: sqlite3.Connection, root: Path) -> dict:
             x, y = start.get("x"), start.get("y")
             nid = seed_to_net.get(sid)
             col = _column_of(x, width)
+            tag = None
+            if parsed.kind == "XREF" and x is not None and y is not None:
+                tag = _match_wire_tag(x, y, col, wire_tags)
             cur.execute(
                 """INSERT OR REPLACE INTO seeds
-                   (sheet_id, seed_id, kind, base_id, direction, instance, x, y, grid_column, net_id)
-                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                   (sheet_id, seed_id, kind, base_id, direction, instance, x, y,
+                    grid_column, wire_tag, net_id)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?)""",
                 (sheet_id, sid, parsed.kind, parsed.base_id, parsed.direction,
-                 parsed.instance, x, y, col, nid),
+                 parsed.instance, x, y, col, tag, nid),
             )
             stats["seeds"] += 1
 
