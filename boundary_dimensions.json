@@ -31,15 +31,11 @@
       ]
     }
   },
-  "source": "Matched to Search Area.pdf annotation - L-shape v6",
+  "source": "A3 drawing-package template. Originally traced from sheet 10 Search Area.pdf annotation (L-shape v6); verified unchanged on sections 10/11/61 at 500 DPI (page_size 5848x4132, matching ink density in all three regions).",
+  "applies_to": "All electrical-section PDFs in the Noell crane drawing package.",
   "render_dpi": 500,
   "page_size_px": {
-    "width": 5847,
+    "width": 5848,
     "height": 4132
-  },
-  "previous_200dpi": {
-    "render_dpi": 200,
-    "page_size_px": {"width": 2339, "height": 1653},
-    "schematic_boundary": {"x": 135, "y": 166, "x_end": 2208, "y_end": 1503, "width": 2073, "height": 1337}
   }
 }
