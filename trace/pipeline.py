@@ -324,9 +324,17 @@ def extract_schematic_text(pdf_path: str, dpi: int = 500,
         total_detections += count
 
         if filtered is not None:
-            # Write CSV of filtered paragraphs
-            # Sheet number comes from the page for now (convention for 10.pdf).
-            sheet = f"{100 + page_num}"
+            # Sheet number comes from the title-block OCR recorded by
+            # catalog_pdf — sheets inside a PDF are not guaranteed to
+            # be in page order, so we must not infer from page_num.
+            catalog = registry.get_catalog(reg, pdf_name, page_num)
+            sheet = (catalog or {}).get("sheet_number")
+            if not sheet:
+                raise RuntimeError(
+                    f"No sheet_number recorded for {pdf_name} page {page_num}. "
+                    f"Run catalog first: "
+                    f"python pipeline.py {pdf_path} --dpi {dpi}"
+                )
             csv_file = (Path(output_dir)
                         / f"{pdf_stem}_sheet_{sheet}_paragraphs.csv")
             _write_filtered_csv(csv_file, section_code, sheet, page_num, filtered)
