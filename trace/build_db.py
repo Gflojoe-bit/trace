@@ -159,15 +159,50 @@ CREATE INDEX idx_wire_col      ON wire_tags(sheet_id, grid_column);
 N_COLS = 8
 
 
-def _column_of(x: int | None, width: int) -> int | None:
-    if x is None or width <= 0:
+def _load_grid(image_path: str) -> list[int] | None:
+    """Return 9 column boundary x-values (cropped coords) or None.
+
+    Produced by the header-tick detection step — one JSON per sheet next to
+    the cropped PNG: <...>_grid.json.
+    """
+    grid_path = Path(image_path).with_name(Path(image_path).stem + "_grid.json")
+    if not grid_path.exists():
+        return None
+    try:
+        d = json.load(open(grid_path))
+        bounds = d.get("cropped_boundaries_x")
+        if isinstance(bounds, list) and len(bounds) == N_COLS + 1:
+            return bounds
+    except Exception:
+        pass
+    return None
+
+
+def _column_of(x: int | None, width: int, bounds: list[int] | None = None) -> int | None:
+    """Map an x pixel to its grid column (1..8).
+
+    If per-sheet boundaries are supplied, use them (the real drawing columns
+    aren't equal — col 1 is narrower due to the title-block margin).
+    Otherwise fall back to equal 1/8 divisions of width.
+    """
+    if x is None:
+        return None
+    if bounds is not None and len(bounds) == N_COLS + 1:
+        for k in range(N_COLS):
+            if bounds[k] <= x < bounds[k + 1]:
+                return k + 1
+        if x >= bounds[-1]:
+            return N_COLS
+        return 1
+    if width <= 0:
         return None
     col_width = width / N_COLS
     col = int(x // col_width) + 1
     return max(1, min(N_COLS, col))
 
 
-def _load_wire_tags(folder: Path, sheet_name: str, section: int, width: int) -> list[dict]:
+def _load_wire_tags(folder: Path, sheet_name: str, section: int, width: int,
+                    bounds: list[int] | None = None) -> list[dict]:
     """Read paragraphs CSV and keep only text_kind='wire_tag' rows.
 
     The CSV lives next to the rendered image, e.g.
@@ -196,7 +231,7 @@ def _load_wire_tags(folder: Path, sheet_name: str, section: int, width: int) -> 
                 "x": cx,
                 "y": cy,
                 "orientation": row.get("orientation", ""),
-                "grid_column": _column_of(cx, width),
+                "grid_column": _column_of(cx, width, bounds),
             })
     return tags
 
@@ -289,19 +324,23 @@ def populate(conn: sqlite3.Connection, root: Path) -> dict:
         )
         stats["sheets"] += 1
 
+        bounds = _load_grid(image_path)
         if width > 0:
-            col_w = width / N_COLS
             for k in range(1, N_COLS + 1):
-                lo = int((k - 1) * col_w)
-                hi = int(k * col_w)
-                center = int((k - 0.5) * col_w)
+                if bounds is not None:
+                    lo, hi = bounds[k - 1], bounds[k]
+                else:
+                    col_w = width / N_COLS
+                    lo = int((k - 1) * col_w)
+                    hi = int(k * col_w)
+                center = (lo + hi) // 2
                 cur.execute(
                     "INSERT INTO grid_columns (sheet_id, col_number, x_center, x_lo, x_hi) VALUES (?,?,?,?,?)",
                     (sheet_id, k, center, lo, hi),
                 )
                 stats["grid_columns"] += 1
 
-        wire_tags = _load_wire_tags(folder, name, section, width)
+        wire_tags = _load_wire_tags(folder, name, section, width, bounds)
         for t in wire_tags:
             cur.execute(
                 "INSERT INTO wire_tags (sheet_id, text, x, y, orientation, grid_column) VALUES (?,?,?,?,?,?)",
@@ -344,7 +383,7 @@ def populate(conn: sqlite3.Connection, root: Path) -> dict:
             start = seg.get("start") or {}
             x, y = start.get("x"), start.get("y")
             nid = seed_to_net.get(sid)
-            col = _column_of(x, width)
+            col = _column_of(x, width, bounds)
             tag = None
             if parsed.kind == "XREF" and x is not None and y is not None:
                 tag = _match_wire_tag(x, y, col, wire_tags)
