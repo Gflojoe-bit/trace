@@ -610,6 +610,38 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
     orient = ORIENT[direction]
     dx_s, dy_s = DIR_DX[direction], DIR_DY[direction]
 
+    # Phase 0: detect a truncated wire-edge seed and step forward off it.
+    # When the seed lands on the very last row/column where the wire is
+    # drawn (1 px shorter than the wire's body, or shifted half a pixel
+    # by anti-aliasing), `locked_scan` at the seed returns a different
+    # width and dark_center than the wire above/below it.  That ±1 px
+    # error at sample 0 would flow into slope-lock as a fake 0.05 px/
+    # step slope and walk the trace off a 5 px wire over ~75 steps.
+    #
+    # Compare the seed's locked_scan reading to a step 2 px in the
+    # trace direction.  Only snap forward if we detect a real edge —
+    # different width AND the wire is centered slightly differently.
+    # If the seed is already on the clean wire body, nothing changes.
+    seed_loc = locked_scan(binary, int(x), int(y), orient, wire_radius=5)
+    probe_ix = int(x) + dx_s * 2
+    probe_iy = int(y) + dy_s * 2
+    if (0 <= probe_ix < W and 0 <= probe_iy < H
+            and seed_loc['on_wire'] and seed_loc['dark_center'] is not None):
+        probe_loc = locked_scan(binary, probe_ix, probe_iy, orient, wire_radius=5)
+        if (probe_loc['on_wire']
+                and probe_loc['dark_center'] is not None
+                and probe_loc['width'] > seed_loc['width']
+                and probe_loc['dark_center'] != seed_loc['dark_center']):
+            # Seed is on a truncated edge.  Snap to the probe's center
+            # AND advance the start position 2 px so slope-lock samples
+            # the wire body, not the noisy edge.
+            if orient == 'V':
+                x = float(probe_loc['dark_center'])
+                y = float(probe_iy)
+            else:
+                y = float(probe_loc['dark_center'])
+                x = float(probe_ix)
+
     # Phase 1: slope from first 20 steps using tight scan
     centers = []
     ix, iy = int(x), int(y)
