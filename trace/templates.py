@@ -419,16 +419,24 @@ def resolve_template(template, anchor):
 
 
 def resolve_family_template(family, anchor, binary,
-                            min_hit_ratio=0.7, snap_max_scan=25):
+                            min_hit_ratio=0.7, snap_radius=15,
+                            forward_reach=25):
     """
     Resolve a multi-variant device family (CB, MSP, ...) against one
     OCR anchor.  For each variant, project its pin offsets from the
     label center and snap each predicted seed laterally to the nearest
-    narrow vertical wire within ±perp_scan px.  Score the variant by
-    how many of its pins land on a wire pixel after snapping.  The
-    variant with the highest hit count wins, provided it scores at
-    least `min_hit_ratio` of its pin count (otherwise no variant fits
-    and the device is treated as unknown — empty seeds).
+    narrow vertical wire within `snap_radius` px (the symmetric
+    tolerance the user requested — absorbs label-width variations).
+    `forward_reach` lets the snap step further along the trace
+    direction (e.g., past a truncated wire edge) before giving up,
+    but does NOT widen the lateral target — a wire 30 px sideways
+    will not be picked up.
+
+    Score the variant by how many of its pins land on a wire pixel
+    after snapping.  The variant with the highest hit count wins,
+    provided it scores at least `min_hit_ratio` of its pin count
+    (otherwise no variant fits and the device is treated as unknown
+    — empty seeds).
 
     Variants in the family list should be ordered MOST-SPECIFIC first
     (e.g., 8-pin with aux before 6-pin simple) so a tie breaks toward
@@ -462,7 +470,8 @@ def resolve_family_template(family, anchor, binary,
         for pin, (dx, dy, d) in variant['seeds'].items():
             sx, sy = cx + dx, cy + dy
             nx, ny = snap_seed_to_wire(binary, sx, sy, d,
-                                       max_scan=snap_max_scan)
+                                       max_scan=forward_reach,
+                                       perp_scan=snap_radius)
             snapped[pin] = (nx, ny, d)
             if _hit(binary, nx, ny):
                 hits += 1
