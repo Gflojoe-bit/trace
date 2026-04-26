@@ -30,6 +30,8 @@ from crosshair_tracer import DOT_FILL_THRESHOLD, DOT_RADIUS
 # Box format: (dx_left, dy_top, dx_right, dy_bot)  — relative to label CENTER
 # Seeds: dict of seed_name → (dx, dy, direction)
 
+# Legacy: kept for back-compat with trace_cb_seeds.py and any older
+# scripts. Same data is now also in CB_FAMILY['variants'][0].
 CB_TEMPLATE = {
     'label_text': '-CB1',
     'box': (88, 20, 302, 109),
@@ -41,6 +43,72 @@ CB_TEMPLATE = {
         'L3_top': (263,  19, 'up'),
         'L3_bot': (264, 108, 'down'),
     },
+}
+
+# CB family: matches any -CB<digits>[A] label across sections.  Each
+# variant is one geometry; the resolver picks the variant whose pins
+# best snap onto real wires.  Add new variants here when a sheet
+# appears with a different terminal count or layout — no other code
+# needs to change.
+#
+# Pin offsets are measured from the OCR label center (cx, cy).
+# Verified on:
+#   sheet 11/1   -CB1   (8-pin with C1/A1 aux)        → cb1_with_aux
+#   sheet 11/5   -CB10A (8-pin with C1/A1 aux)        → cb1_with_aux
+#   sheet 11/5   -CB10  (8-pin, label 14 px wider)    → cb1_with_aux (snap absorbs)
+#   sheet 10/101 -CB1   (6-pin, no aux contacts)      → cb1_simple
+CB_FAMILY = {
+    'label_regex': r'^-CB[0-9]+[A-Z]?$',     # -CB1, -CB10, -CB10A, -CB47B...
+    'variants': [
+        {
+            'name': 'cb1_with_aux',
+            'seeds': {
+                'L1_top': (165,  12, 'up'),
+                'L2_top': (231,  12, 'up'),
+                'L3_top': (297,  12, 'up'),
+                'C1_top': (426,  11, 'up'),
+                'L1_bot': (165, 120, 'down'),
+                'L2_bot': (230, 123, 'down'),
+                'L3_bot': (297, 123, 'down'),
+                'C1_bot': (426, 123, 'down'),
+            },
+        },
+        {
+            'name': 'cb1_simple',
+            'seeds': {
+                'L1_top': (131,  19, 'up'),
+                'L2_top': (197,  19, 'up'),
+                'L3_top': (263,  19, 'up'),
+                'L1_bot': (132, 108, 'down'),
+                'L2_bot': (197, 108, 'down'),
+                'L3_bot': (264, 108, 'down'),
+            },
+        },
+    ],
+}
+
+# MSP family: 3-phase motor protector with auxiliary contact stack.
+# Verified on:
+#   sheet 11/1   -MSP11  (10-pin: 3 main + 4 aux)     → msp_10pin
+MSP_FAMILY = {
+    'label_regex': r'^-MSP[0-9]+[A-Z]?$',
+    'variants': [
+        {
+            'name': 'msp_10pin',
+            'seeds': {
+                'L1_top': (298,  44, 'up'),
+                'L2_top': (366,  42, 'up'),
+                'L3_top': (431,  43, 'up'),
+                'A1_top': (562,  43, 'up'),
+                'A2_top': (694,  44, 'up'),
+                'A1_mid': (562, 156, 'down'),
+                'A2_mid': (694, 154, 'down'),
+                'L1_bot': (298, 327, 'down'),
+                'L2_bot': (365, 328, 'down'),
+                'L3_bot': (431, 327, 'down'),
+            },
+        },
+    ],
 }
 
 PB_TEMPLATE = {
@@ -347,6 +415,82 @@ def resolve_template(template, anchor):
             name: (cx + dx, cy + dy, d)
             for name, (dx, dy, d) in template['seeds'].items()
         },
+    }
+
+
+def resolve_family_template(family, anchor, binary,
+                            min_hit_ratio=0.7, snap_max_scan=25):
+    """
+    Resolve a multi-variant device family (CB, MSP, ...) against one
+    OCR anchor.  For each variant, project its pin offsets from the
+    label center and snap each predicted seed laterally to the nearest
+    narrow vertical wire within ±perp_scan px.  Score the variant by
+    how many of its pins land on a wire pixel after snapping.  The
+    variant with the highest hit count wins, provided it scores at
+    least `min_hit_ratio` of its pin count (otherwise no variant fits
+    and the device is treated as unknown — empty seeds).
+
+    Variants in the family list should be ordered MOST-SPECIFIC first
+    (e.g., 8-pin with aux before 6-pin simple) so a tie breaks toward
+    the richer template, but the score-based selection makes order
+    largely irrelevant.
+
+    Returns a dict shaped like resolve_template's output, with a
+    `variant` field naming the chosen variant.  If no variant scores
+    above the threshold, returns an empty seeds dict and
+    `variant=None` so the caller can log the device location without
+    crashing.
+    """
+    cx, cy = anchor['cx'], anchor['cy']
+    best_variant = None
+    best_seeds = {}
+    best_hits = -1
+
+    def _hit(b, x, y):
+        H, W = b.shape
+        if not (0 <= y < H and 0 <= x < W):
+            return False
+        if b[y, x] > 0:
+            return True
+        # tiny tolerance — within ±2 px counts as on-wire
+        win = b[max(0,y-2):y+3, max(0,x-2):x+3] > 0
+        return int(win.sum()) >= 3
+
+    for variant in family['variants']:
+        snapped = {}
+        hits = 0
+        for pin, (dx, dy, d) in variant['seeds'].items():
+            sx, sy = cx + dx, cy + dy
+            nx, ny = snap_seed_to_wire(binary, sx, sy, d,
+                                       max_scan=snap_max_scan)
+            snapped[pin] = (nx, ny, d)
+            if _hit(binary, nx, ny):
+                hits += 1
+        if hits > best_hits:
+            best_hits = hits
+            best_variant = variant
+            best_seeds = snapped
+
+    n_pins = len(best_variant['seeds']) if best_variant else 0
+    if n_pins == 0 or best_hits < min_hit_ratio * n_pins:
+        # No variant clears the bar — emit no seeds, log the device
+        # location only.  The caller can still record a graph node.
+        return {
+            'anchor':     (cx, cy),
+            'label_text': anchor['text'],
+            'variant':    None,
+            'seeds':      {},
+            'hit_count':  best_hits,
+            'pin_count':  n_pins,
+        }
+
+    return {
+        'anchor':     (cx, cy),
+        'label_text': anchor['text'],
+        'variant':    best_variant['name'],
+        'seeds':      best_seeds,
+        'hit_count':  best_hits,
+        'pin_count':  n_pins,
     }
 
 

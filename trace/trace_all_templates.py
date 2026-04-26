@@ -17,11 +17,13 @@ from templates import (
     load_text_anchors, find_anchors, find_anchors_by_prefix,
     find_anchors_by_regex, find_anchors_by_any_regex,
     resolve_template, resolve_xref_template, resolve_terminal_template,
+    resolve_family_template,
     resolve_pe_busbar_template, resolve_ct_template,
     resolve_pe_wire_label_template,
     find_shared_row_ys, _collect_terminal_like_anchors,
     find_dense_label_zones,
-    CB_TEMPLATE, PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
+    CB_TEMPLATE, CB_FAMILY, MSP_FAMILY,
+    PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
     PE_TEMPLATE, PE_BUSBAR_TEMPLATE, CT_TEMPLATE, PE_WIRE_LABEL_TEMPLATE,
     _xref_seed_id, _terminal_seed_id, _pe_seed_id, _ct_seed_id,
     _pe_wire_seed_id,
@@ -40,10 +42,10 @@ PB_COLORS = {
     'bottom': (  0, 200, 255),  # yellow
 }
 XREF_COLORS = {
-    'left':   (255, 255, 100),  # cyan-ish
+    'left':   (255, 255, 100),  # cyan
     'right':  (255, 255, 100),
-    'top':    (100, 255, 255),  # yellow-ish
-    'bottom': (100, 255, 255),
+    'top':    (255,   0, 255),  # magenta — distinct from the yellow schematic wires
+    'bottom': (255,   0, 255),
 }
 TERM_COLORS = {
     'up':    (150, 255, 150),
@@ -216,13 +218,37 @@ def main():
         for i, (xl, xh, yl, yh) in enumerate(mute_zones):
             print(f'  zone {i}: x={xl}-{xh}  y={yl}-{yh}')
 
-    # === CB trace ===
+    # === CB trace (family resolver — picks variant per instance) ===
     cb_results = []
-    for cb_anchor in find_anchors(anchors, CB_TEMPLATE['label_text']):
-        tpl = resolve_template(CB_TEMPLATE, cb_anchor)
+    for cb_anchor in find_anchors_by_regex(anchors, CB_FAMILY['label_regex']):
+        cb_id = cb_anchor['text'].lstrip('-')   # 'CB1', 'CB10A', etc.
+        tpl = resolve_family_template(CB_FAMILY, cb_anchor, binary)
+        if tpl['variant'] is None:
+            print(f"  [CB] {cb_anchor['text']} @ ({cb_anchor['cx']},{cb_anchor['cy']}): "
+                  f"no variant matched ({tpl['hit_count']}/{tpl['pin_count']} pins on wire) — skipping seeds")
+            continue
+        if len(list(find_anchors_by_regex(anchors, CB_FAMILY['label_regex']))) > 1:
+            seed_prefix = f'{cb_id}_'
+        else:
+            seed_prefix = ''
         for name, (sx, sy, sdir) in tpl['seeds'].items():
-            cb_results.append(trace_one(binary, ch, sx, sy, sdir, name,
-                                        mute_zones=mute_zones))
+            cb_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{seed_prefix}{name}',
+                mute_zones=mute_zones))
+
+    # === MSP trace (family resolver) ===
+    msp_results = []
+    for msp_anchor in find_anchors_by_regex(anchors, MSP_FAMILY['label_regex']):
+        msp_id = msp_anchor['text'].lstrip('-')
+        tpl = resolve_family_template(MSP_FAMILY, msp_anchor, binary)
+        if tpl['variant'] is None:
+            print(f"  [MSP] {msp_anchor['text']} @ ({msp_anchor['cx']},{msp_anchor['cy']}): "
+                  f"no variant matched ({tpl['hit_count']}/{tpl['pin_count']} pins on wire) — skipping seeds")
+            continue
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            msp_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{msp_id}_{name}',
+                mute_zones=mute_zones))
 
     # === PB trace ===
     pb_results = []
@@ -328,6 +354,7 @@ def main():
                 allow_dashed=pew_allow_dashed, mute_zones=mute_zones))
 
     print_summary('CB template', cb_results)
+    print_summary('MSP template', msp_results)
     print_summary('PB template', pb_results)
     print_summary('XREF template', xref_results)
     print_summary('TERM template', term_results)
@@ -339,9 +366,21 @@ def main():
     # === Render combined visualization ===
     vis = img.copy()
     for r in cb_results:
-        wire = r['label'].split('_')[0]      # L1, L2, L3
-        side = r['label'].split('_')[1]      # top, bot
+        # label is e.g. "L1_top" or "CB10A_L1_top" — last two tokens
+        # always identify pole and side
+        parts = r['label'].split('_')
+        wire = parts[-2] if len(parts) >= 2 else 'L1'   # L1/L2/L3/C1
+        side = parts[-1] if parts else 'top'            # top/bot
         color = CB_COLORS.get(wire, (200, 200, 200))
+        thickness = 4 if side == 'top' else 2
+        draw_result(vis, r, color, thickness)
+    for r in msp_results:
+        # label is "MSP11_L1_top" or similar
+        parts = r['label'].split('_')
+        wire = parts[-2] if len(parts) >= 2 else 'L1'
+        side = parts[-1] if parts else 'top'
+        # share the CB palette so MSP traces blend with CB traces
+        color = CB_COLORS.get(wire, (180, 180, 220))
         thickness = 4 if side == 'top' else 2
         draw_result(vis, r, color, thickness)
     for r in pb_results:
@@ -380,6 +419,7 @@ def main():
     if args.segments_json:
         segments = []
         for r in cb_results:      segments.append(result_to_segment(r, 'CB'))
+        for r in msp_results:     segments.append(result_to_segment(r, 'MSP'))
         for r in pb_results:      segments.append(result_to_segment(r, 'PB'))
         for r in xref_results:    segments.append(result_to_segment(r, 'XREF'))
         for r in term_results:    segments.append(result_to_segment(r, 'TERM'))
