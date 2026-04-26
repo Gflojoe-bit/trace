@@ -22,7 +22,7 @@ from templates import (
     resolve_pe_wire_label_template,
     find_shared_row_ys, _collect_terminal_like_anchors,
     find_dense_label_zones,
-    CB_TEMPLATE, CB_FAMILY, MSP_FAMILY,
+    CB_TEMPLATE, CB_FAMILY, MSP_FAMILY, DBK_FAMILY, MOV_FAMILY,
     PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
     PE_TEMPLATE, PE_BUSBAR_TEMPLATE, CT_TEMPLATE, PE_WIRE_LABEL_TEMPLATE,
     _xref_seed_id, _terminal_seed_id, _pe_seed_id, _ct_seed_id,
@@ -250,6 +250,34 @@ def main():
                 binary, ch, sx, sy, sdir, f'{msp_id}_{name}',
                 mute_zones=mute_zones))
 
+    # === DBK trace (family resolver) ===
+    dbk_results = []
+    for dbk_anchor in find_anchors_by_regex(anchors, DBK_FAMILY['label_regex']):
+        dbk_id = dbk_anchor['text'].lstrip('-')
+        tpl = resolve_family_template(DBK_FAMILY, dbk_anchor, binary)
+        if tpl['variant'] is None:
+            print(f"  [DBK] {dbk_anchor['text']} @ ({dbk_anchor['cx']},{dbk_anchor['cy']}): "
+                  f"no variant matched ({tpl['hit_count']}/{tpl['pin_count']} pins on wire) — skipping seeds")
+            continue
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            dbk_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{dbk_id}_{name}',
+                mute_zones=mute_zones))
+
+    # === MOV trace (family resolver) ===
+    mov_results = []
+    for mov_anchor in find_anchors_by_regex(anchors, MOV_FAMILY['label_regex']):
+        mov_id = mov_anchor['text'].lstrip('-')
+        tpl = resolve_family_template(MOV_FAMILY, mov_anchor, binary)
+        if tpl['variant'] is None:
+            print(f"  [MOV] {mov_anchor['text']} @ ({mov_anchor['cx']},{mov_anchor['cy']}): "
+                  f"no variant matched ({tpl['hit_count']}/{tpl['pin_count']} pins on wire) — skipping seeds")
+            continue
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            mov_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{mov_id}_{name}',
+                mute_zones=mute_zones))
+
     # === PB trace ===
     pb_results = []
     for pb_anchor in find_anchors_by_prefix(anchors, PB_TEMPLATE['label_prefix']):
@@ -355,6 +383,8 @@ def main():
 
     print_summary('CB template', cb_results)
     print_summary('MSP template', msp_results)
+    print_summary('DBK template', dbk_results)
+    print_summary('MOV template', mov_results)
     print_summary('PB template', pb_results)
     print_summary('XREF template', xref_results)
     print_summary('TERM template', term_results)
@@ -380,6 +410,22 @@ def main():
         wire = parts[-2] if len(parts) >= 2 else 'L1'
         side = parts[-1] if parts else 'top'
         # share the CB palette so MSP traces blend with CB traces
+        color = CB_COLORS.get(wire, (180, 180, 220))
+        thickness = 4 if side == 'top' else 2
+        draw_result(vis, r, color, thickness)
+    for r in dbk_results:
+        # label is "DBK1_L1_top" or "DBK1_L1_bot_a"
+        parts = r['label'].split('_')
+        wire = parts[1] if len(parts) > 1 else 'L1'   # L1/L2/L3
+        side = parts[2] if len(parts) > 2 else 'top'  # top/bot
+        color = CB_COLORS.get(wire, (180, 180, 220))
+        thickness = 4 if side == 'top' else 2
+        draw_result(vis, r, color, thickness)
+    for r in mov_results:
+        # label is "MOV1_L1_top" or "MOV1_PE_bot"
+        parts = r['label'].split('_')
+        wire = parts[1] if len(parts) > 1 else 'L1'
+        side = parts[2] if len(parts) > 2 else 'top'
         color = CB_COLORS.get(wire, (180, 180, 220))
         thickness = 4 if side == 'top' else 2
         draw_result(vis, r, color, thickness)
@@ -420,6 +466,8 @@ def main():
         segments = []
         for r in cb_results:      segments.append(result_to_segment(r, 'CB'))
         for r in msp_results:     segments.append(result_to_segment(r, 'MSP'))
+        for r in dbk_results:     segments.append(result_to_segment(r, 'DBK'))
+        for r in mov_results:     segments.append(result_to_segment(r, 'MOV'))
         for r in pb_results:      segments.append(result_to_segment(r, 'PB'))
         for r in xref_results:    segments.append(result_to_segment(r, 'XREF'))
         for r in term_results:    segments.append(result_to_segment(r, 'TERM'))

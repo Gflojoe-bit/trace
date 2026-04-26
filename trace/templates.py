@@ -111,6 +111,50 @@ MSP_FAMILY = {
     ],
 }
 
+# DBK family: harmonic suppressor / distribution block.  Three phase
+# inputs at top, six outputs at bottom (each phase splits into a pair).
+# Verified on:
+#   sheet 11/1   -DBK1  (9-pin: 3 in + 6 out)         → dbk_9pin
+DBK_FAMILY = {
+    'label_regex': r'^-DBK[0-9]+[A-Z]?$',
+    'variants': [
+        {
+            'name': 'dbk_9pin',
+            'seeds': {
+                'L1_top':   (183,    0, 'up'),
+                'L2_top':   (380,   +1, 'up'),
+                'L3_top':   (547,   +1, 'up'),
+                'L1_bot_a': (151, +125, 'down'),
+                'L1_bot_b': (221, +127, 'down'),
+                'L2_bot_a': (350, +130, 'down'),
+                'L2_bot_b': (414, +130, 'down'),
+                'L3_bot_a': (512, +129, 'down'),
+                'L3_bot_b': (579, +131, 'down'),
+            },
+        },
+    ],
+}
+
+# MOV family: metal oxide varistor (overvoltage / surge protector).
+# Three phase inputs at top, single combined output to PE-busbar at
+# bottom (only one bot dot annotated — the others are tied via PE).
+# Verified on:
+#   sheet 11/1   -MOV1  (4-pin: 3 in + 1 out)         → mov_4pin
+MOV_FAMILY = {
+    'label_regex': r'^-MOV[0-9]+[A-Z]?$',
+    'variants': [
+        {
+            'name': 'mov_4pin',
+            'seeds': {
+                'L1_top': (253,  -3, 'up'),
+                'L2_top': (557,  -3, 'up'),
+                'L3_top': (848,  -3, 'up'),
+                'PE_bot': (557, +330, 'down'),
+            },
+        },
+    ],
+}
+
 PB_TEMPLATE = {
     'label_prefix': '-PB',   # matches -PB1, -PB2, ...
     'box': (86, 8, 334, 127),
