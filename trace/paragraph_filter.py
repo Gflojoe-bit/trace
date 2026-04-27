@@ -47,6 +47,23 @@ Split rules applied in order:
     cross-refs handled by rules A/B), and requires the tail to match
     the sheet cross-ref format.
 
+  Rule K  SPLIT_PIN_ROW
+    Google Vision sometimes glues a row of horizontally-adjacent
+    vertical-pin labels (L1, L2, L3 at the top of a device) into a
+    single horizontal paragraph: text_nospace = 'L1L2L3' with
+    words=['L1', 'L2', 'L3'].  Downstream regex matches on
+    individual labels then fail.
+
+    If a paragraph contains 2+ words AND every word individually
+    matches a known terminal-label or cross-ref pattern, split each
+    word into its own paragraph using its own glyph bbox.  Conservative
+    by construction: any word that doesn't match a pattern blocks the
+    rule from firing, so 'AWG L1' or '4160V' won't be split.
+
+    Also subsumes the simple cases Rule F handles ('15161718' is also
+    an all-digit row); Rule K runs first since it covers letter-prefix
+    pin rows that Rule F can't.
+
   Rule J  SPLIT_GLUED_XREF_DASH
     Single-token paragraphs matching '/NN.N-<rest>' where Google Vision
     read whitespace between a slash cross-ref and an adjacent wire
@@ -395,6 +412,26 @@ SLASH_CROSSREF_TOKEN_RE = re.compile(r"^/\d+\.\d+$")
 GLUED_XREF_DASH_RE = re.compile(r"^(/\d+\.\d+)-(.+)$")
 
 
+# Rule K: terminal-label / xref patterns.  A paragraph whose every
+# word matches one of these is a row of physically separate labels
+# that Google glued into one paragraph.  Order doesn't matter;
+# we check for any match.
+_PIN_ROW_PATTERNS = [
+    re.compile(r"^\d{1,3}$"),                  # pure digit terminal: 1, 15, 120
+    re.compile(r"^[A-Z]\d{1,2}$"),             # letter+digit pin: L1, V3, Q9
+    re.compile(r"^/\d+\.\d+$"),                # slash xref: /101.4
+    re.compile(r"^=\d+/\d+(?:\.\d+){1,2}$"),   # full xref: =11/1.3, =11/1.3.4
+    re.compile(r"^\d+[A-Z]\d+\.\d+$"),         # wire address: 01L2.2
+    re.compile(r"^\d+\.\d+$"),                 # bare decimal: 102.3, 113.4
+]
+
+
+def _is_pin_label(token: str) -> bool:
+    """True if `token` is a single terminal label, xref, or wire
+    address — anything that looks like a discrete on-drawing label."""
+    return any(p.match(token) for p in _PIN_ROW_PATTERNS)
+
+
 # Text-kind classification — emitted per paragraph so downstream
 # consumers (search-db, wire-tracer, annotator) can filter without
 # re-parsing the text.  Categories requested by search-db:
@@ -591,6 +628,31 @@ def split_glued_crossref_dash(para: Dict, detections: List[Dict]
     return [[head_text], [tail_text]], [[head_glyph], [tail_glyph]]
 
 
+def split_pin_row(para: Dict, detections: List[Dict]
+                  ) -> Tuple[Optional[List[List[str]]],
+                             Optional[List[List[Dict]]]]:
+    """Rule K: split a paragraph whose words are all terminal-label
+    or cross-ref patterns into one paragraph per word.
+
+    Triggered when:
+      - paragraph has >=2 words, AND
+      - every word individually matches one of the patterns in
+        _PIN_ROW_PATTERNS (digit, letter+digit, /N.N, =XX/N.N, etc.)
+
+    Returns (groups, per_group_glyphs) or (None, None).  Word-to-glyph
+    matching is deferred to the standard apply_filter glyph-match
+    pass, which produces tight per-word bboxes from the detections
+    inside the original paragraph's bbox.
+    """
+    words = para.get("words", [])
+    if len(words) < 2:
+        return None, None
+    if not all(_is_pin_label(w) for w in words):
+        return None, None
+    groups = [[w] for w in words]
+    return groups, None  # signal: use standard match_words_to_groups
+
+
 def split_digit_groups(para: Dict, detections: List[Dict],
                        threshold: int) -> Tuple[
                            Optional[List[List[str]]], Optional[List[List[Dict]]]]:
@@ -721,7 +783,13 @@ def _try_all_rules(p: Dict, detections: List[Dict], sections: Set[str],
     if j_groups is not None:
         return j_groups, "J", j_glyphs
 
-    # Rule F — pure-digit gap split
+    # Rule K — pin-row glue: every word is an individual label/xref
+    k_groups, k_glyphs = split_pin_row(p, detections)
+    if k_groups is not None:
+        return k_groups, "K", k_glyphs
+
+    # Rule F — pure-digit gap split (kept as fallback for ambiguous
+    # all-digit cases Rule K may not catch)
     f_groups, f_glyphs = split_digit_groups(p, detections, digit_gap_threshold)
     if f_groups is not None:
         return f_groups, "F", f_glyphs
