@@ -23,13 +23,27 @@ addition at that time so re-baselining is a single command.
 
 ### Currently drifting sheets
 
-None — all 7 sheets pass cleanly as of `1d4c83b` (Rule C
-motor-terminal extension). Previously `11_sheet_4` was producing
-6 rectangles vs. expected 5; the Rule C fuzz-correction set
-(`Zu`→`2u`, `ZW`→`2W`, `Bu`→`8u`) changed seed placement enough
-that the spurious rectangle no longer leaks.
+After `dacb0ca` (TERMINAL_TEMPLATE motor-pin regex), two sheets
+have rectangle-only drift:
 
-This section will be updated whenever a sheet starts drifting again.
+- **`11_sheet_1`**: expected `rectangles=9`, current pipeline
+  produces `10` (+1).
+- **`11_sheet_4`**: expected `rectangles=5`, current pipeline
+  produces `6` (+1).
+
+Both are rectangle-finder noise from the new motor-pin seeds
+(every new seed shifts the wire-mask coverage slightly, which
+can flip Hough-line pairing on a per-rectangle basis). Both
+expected to settle when the rectangle-finder work lands on
+`claude/rectangle-fixes`. **Don't re-baseline these two until
+that work merges forward** — they're the diagnostic signal that
+the rectangle finder needs attention.
+
+`10_sheet_102` and `10_sheet_103` were re-baselined at the same
+time the motor-pin regex landed (segments / nets / dots /
+rectangles all shifted with the new motor-terminal seeds). Those
+shifts are upstream of the rectangle finder and represent
+correct new behavior.
 
 ## What `check_golden.py` is sensitive to
 
