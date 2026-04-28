@@ -23,13 +23,13 @@ addition at that time so re-baselining is a single command.
 
 ### Currently drifting sheets
 
-- **`11_sheet_4`** (Rule K case for `-SS1` + CONTROLAB): committed
-  expectation is `rectangles=5`, current pipeline produces `6`. Stable
-  at 6 across multiple runs. Expected to settle when rectangle finder
-  lands.
+None — all 7 sheets pass cleanly as of `1d4c83b` (Rule C
+motor-terminal extension). Previously `11_sheet_4` was producing
+6 rectangles vs. expected 5; the Rule C fuzz-correction set
+(`Zu`→`2u`, `ZW`→`2W`, `Bu`→`8u`) changed seed placement enough
+that the spurious rectangle no longer leaks.
 
-The other 6 sheets pass cleanly (10/101, 10/102, 10/103, 11/1, 11/2,
-11/5).
+This section will be updated whenever a sheet starts drifting again.
 
 ## What `check_golden.py` is sensitive to
 
