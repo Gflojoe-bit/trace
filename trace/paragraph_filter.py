@@ -74,6 +74,18 @@ Split rules applied in order:
     Since the original is one glyph, the sub-bboxes come from a
     proportional character-count split (same technique as Rule G).
 
+  Rule L  STRIP_LEADING_NOISE_DOT
+    Google occasionally prepends a stray '.' to a slash cross-ref:
+    './4.2' instead of '/4.2'.  On Noell drawings this leading '.'
+    is always OCR noise (decimals never lead a label, only follow
+    digits).  Rule L strips the leading '.' from any paragraph
+    whose text starts with './' followed by a valid sheet cross-ref
+    (\d+\.\d+).  Handles all three word-shape variants Google
+    produces: ['./4.2'], ['.', '/4.2'], or ['.', '/', '4.2'].
+    Bbox is unchanged (still spans the area where the dropped dot
+    was — wire tracer will anchor slightly off-center but in the
+    correct neighborhood).
+
   Rule C  FUZZ_CORRECT_OCR_ERRORS
     After splitting, correct single-character OCR errors against
     known label sets (phases, voltage inputs, locations). A token
@@ -411,6 +423,11 @@ SLASH_CROSSREF_TOKEN_RE = re.compile(r"^/\d+\.\d+$")
 # was).
 GLUED_XREF_DASH_RE = re.compile(r"^(/\d+\.\d+)-(.+)$")
 
+# Rule L: leading-dot OCR noise on slash cross-refs.  Matches the
+# whole text (with or without a leading '.', possibly with the dot
+# glued to '/' or sitting as its own word).
+LEADING_DOT_XREF_RE = re.compile(r"^\.(/\d+\.\d+)$")
+
 
 # Rule K: terminal-label / xref patterns.  A paragraph whose every
 # word matches one of these is a row of physically separate labels
@@ -713,6 +730,55 @@ def _classify_for_fuzz(token: str, known_phases: Set[str],
     return None
 
 
+def _strip_leading_noise_dot(p: Dict) -> bool:
+    """Rule L: strip leading '.' OCR noise from './N.N' patterns.
+
+    Operates on text_nospace.  If it matches '^\\.(/\\d+\\.\\d+)$',
+    drop the leading '.' from text_nospace, text_joined, words, and
+    text_normalized.  Bbox is unchanged.
+
+    Returns True if the paragraph was modified.
+    """
+    text = p.get("text_nospace", "")
+    if not text:
+        return False
+    m = LEADING_DOT_XREF_RE.match(text)
+    if not m:
+        return False
+
+    new_nospace = m.group(1)  # e.g. '/4.2'
+
+    # Rebuild words.  Three input shapes from Google to handle:
+    #   ['./4.2']         -> ['/4.2']
+    #   ['.', '/4.2']     -> ['/4.2']
+    #   ['.', '/', '4.2'] -> ['/', '4.2']
+    words = list(p.get("words", []))
+    if not words:
+        return False
+    if len(words) == 1 and words[0].startswith("./"):
+        new_words = [words[0][1:]]
+    elif words[0] == ".":
+        new_words = words[1:]
+    else:
+        # Unexpected shape — leave the paragraph alone rather than
+        # corrupt its words list.
+        return False
+
+    p["words"] = new_words
+    p["word_count"] = len(new_words)
+    p["text_nospace"] = new_nospace
+    p["text_joined"] = " ".join(new_words)
+    if "text_normalized" in p:
+        p["text_normalized"] = new_nospace
+
+    # Audit trail in the same channel as Rule C corrections.
+    existing = p.get("fuzz_corrections", [])
+    existing.append({"index": -1, "original": text, "corrected": new_nospace,
+                     "rule": "L"})
+    p["fuzz_corrections"] = existing
+    return True
+
+
 def _fuzz_correct_paragraph(p: Dict, known_phases: Set[str],
                             known_voltage: Set[str],
                             known_locations: Set[str]) -> bool:
@@ -900,6 +966,10 @@ def apply_filter(paragraphs: List[Dict], detections: List[Dict],
             sub_p["origin_idx"] = orig_idx
             sub_p["sub_idx"] = sub_idx
             out.append(sub_p)
+
+    # Rule L — strip leading '.' OCR noise from './N.N' xrefs.
+    for p in out:
+        _strip_leading_noise_dot(p)
 
     # Rule C — fuzz-correct OCR errors against known label sets.
     for p in out:
