@@ -203,6 +203,7 @@ TERMINAL_TEMPLATE = {
     'label_regexes': (
         r'^\d{1,3}$',                # digit-only: 1, 2, 13, 14, 100
         r'^[A-Za-z]\d{1,2}$',        # letter+digit: V1, L2, K3
+        r'^\d[uvwpUVWP]$',           # digit + u/v/w/p (case-insensitive): 2u, 2W, 4U, 3P
     ),
     'bbox_margin': 15,
 }
