@@ -26,11 +26,26 @@ import sys
 import csv
 from pathlib import Path
 
-# Resolve the worktree root from the script's own location:
+# Worktree root: where this script and the pipeline scripts live.
 #   scripts/check_golden.py  →  worktree root is one directory up.
 REPO = Path(__file__).resolve().parent.parent
 GOLDEN = REPO / 'golden'
-SCRATCH = REPO / 'extraction'
+
+# Main repo path (shared by all worktrees). Discovered via the common
+# .git directory so it works regardless of which worktree we're in.
+# Outputs land here so they're visible from one stable location.
+def _main_repo() -> Path:
+    common_dir = subprocess.run(
+        ['git', 'rev-parse', '--git-common-dir'],
+        cwd=REPO, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    common_path = Path(common_dir)
+    if not common_path.is_absolute():
+        common_path = (REPO / common_path).resolve()
+    return common_path.parent
+
+MAIN_REPO = _main_repo()
+SCRATCH = MAIN_REPO / 'extraction'
 SCRATCH_PIPELINE = REPO / 'pipeline_500dpi'
 
 PIPELINE_PY = REPO / 'pipeline.py'
