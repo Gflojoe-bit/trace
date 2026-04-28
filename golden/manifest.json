@@ -1,0 +1,37 @@
+{
+  "10_sheet_101": {
+    "pdf": "schematics/electrical/10.pdf",
+    "page": 1,
+    "note": "main-bus + CB1, original golden"
+  },
+  "10_sheet_102": {
+    "pdf": "schematics/electrical/10.pdf",
+    "page": 2,
+    "note": "densest sheet (18 buses, 41 dots)"
+  },
+  "10_sheet_103": {
+    "pdf": "schematics/electrical/10.pdf",
+    "page": 3,
+    "note": "balanced 3rd sheet of section 10"
+  },
+  "11_sheet_1": {
+    "pdf": "schematics/electrical/11.pdf",
+    "page": 1,
+    "note": "XR-heavy with MSP/DBK/MOV families"
+  },
+  "11_sheet_2": {
+    "pdf": "schematics/electrical/11.pdf",
+    "page": 2,
+    "note": "dense, multiple MSP"
+  },
+  "11_sheet_4": {
+    "pdf": "schematics/electrical/11.pdf",
+    "page": 4,
+    "note": "Rule K case (-SS1 + CONTROLAB pin rows)"
+  },
+  "11_sheet_5": {
+    "pdf": "schematics/electrical/11.pdf",
+    "page": 5,
+    "note": "sparse / no buses (no-op regression)"
+  }
+}
