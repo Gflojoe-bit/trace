@@ -119,6 +119,20 @@ KNOWN_VOLTAGE_INPUTS = {"V1", "V2", "V3"}
 # Wire color codes.
 KNOWN_COLORS = {"BK", "RD", "GN", "BL", "YE", "OR", "VI", "GR", "WH", "BN"}
 
+# Motor terminal labels — 3-phase windings indexed 1-9.  Both cases are
+# preserved separately (no normalization) so 'Zu' -> '2u' and 'ZW' ->
+# '2W' both correct via Levenshtein-1 + Z<->2 confusion tiebreaker
+# without changing the case the OCR returned.
+KNOWN_MOTOR_TERMINALS = {
+    f"{n}{c}"
+    for n in "123456789"
+    for c in "UVW"
+} | {
+    f"{n}{c}"
+    for n in "123456789"
+    for c in "uvw"
+}
+
 
 def levenshtein(a: str, b: str) -> int:
     """Iterative Levenshtein distance — O(len(a)*len(b))."""
@@ -711,7 +725,9 @@ def split_digit_groups(para: Dict, detections: List[Dict],
 
 def _classify_for_fuzz(token: str, known_phases: Set[str],
                        known_voltage: Set[str],
-                       known_locations: Set[str]) -> Optional[Set[str]]:
+                       known_locations: Set[str],
+                       known_motor_terminals: Set[str]
+                       ) -> Optional[Set[str]]:
     """Decide which known-set a token should be fuzz-checked against.
 
     Only returns a set when the token's shape strongly suggests it
@@ -727,6 +743,12 @@ def _classify_for_fuzz(token: str, known_phases: Set[str],
     # Voltage inputs: 2 chars, starts with V
     if len(token) == 2 and token[0] == "V":
         return known_voltage
+    # Motor terminals: 2 chars, anything not already routed above.
+    # Covers digit+letter ('1U', '2v'), letter+digit ('U2'), and
+    # Z-prefixed OCR errors ('Zu', 'ZW') — the fuzz tiebreaker on
+    # the Z<->2 confusion pair picks the right correction.
+    if len(token) == 2:
+        return known_motor_terminals
     return None
 
 
@@ -781,7 +803,8 @@ def _strip_leading_noise_dot(p: Dict) -> bool:
 
 def _fuzz_correct_paragraph(p: Dict, known_phases: Set[str],
                             known_voltage: Set[str],
-                            known_locations: Set[str]) -> bool:
+                            known_locations: Set[str],
+                            known_motor_terminals: Set[str]) -> bool:
     """Apply Rule C to a single paragraph's words in place.
 
     Returns True if at least one correction was made.
@@ -793,7 +816,8 @@ def _fuzz_correct_paragraph(p: Dict, known_phases: Set[str],
     corrections = []
     for i, w in enumerate(words):
         target_set = _classify_for_fuzz(
-            w, known_phases, known_voltage, known_locations
+            w, known_phases, known_voltage, known_locations,
+            known_motor_terminals,
         )
         if target_set is None:
             continue
@@ -978,6 +1002,7 @@ def apply_filter(paragraphs: List[Dict], detections: List[Dict],
             KNOWN_PHASES,
             KNOWN_VOLTAGE_INPUTS,
             known_locations,
+            KNOWN_MOTOR_TERMINALS,
         )
 
     # Annotate each paragraph with text_normalized (clean, no Excel
