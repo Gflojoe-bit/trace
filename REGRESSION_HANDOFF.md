@@ -60,7 +60,9 @@ and one known-edge-case-fixed-by-Rule-K sheet (11_sheet_4).
 
 ---
 
-## Storage layout (per worktree)
+## Storage layout
+
+**Per worktree (committed and code-related):**
 
 ```
 worktree/
@@ -76,18 +78,50 @@ worktree/
 │       └── counts.json
 ├── scripts/
 │   └── check_golden.py           regression runner
-├── extraction/                   (gitignored — scratch from check_golden.py)
-│   └── <sheet_id>/               regenerated artifacts (PNGs, JSONs)
 └── pipeline_500dpi/              (gitignored — pipeline + cropped PNGs + paragraph CSVs)
 ```
 
-`.gitignore` rules:
+**Shared across all worktrees (single canonical location for outputs):**
+
+```
+/Users/josephgorenflo/Documents/traceagentmain/extraction/    ← MAIN REPO PATH
+└── <sheet_id>/                                                  (gitignored)
+    ├── all_templates_trace.png
+    ├── nets.png
+    ├── nets.json
+    ├── segments.json
+    ├── segments_enriched.json
+    ├── <sheet_id>_rectangles.png
+    ├── <sheet_id>_rectangles.json
+    └── <sheet_id>_lines.png
+```
+
+**Key:** `check_golden.py` discovers the main repo via `git rev-parse
+--git-common-dir` and writes to `MAIN_REPO/extraction/`, regardless of
+which worktree it runs from. So you have **one** path to look at for
+output, no matter which branch you're working on.
+
+If you call `detect_components.py` / `trace/map_all_templates.py`
+**directly** (not via check_golden.py), point `--outdir` at the
+unified location:
+
+```bash
+python3 detect_components.py \
+  --image pipeline_500dpi/<sheet>.png \
+  --csv   pipeline_500dpi/<sheet>_paragraphs.csv \
+  --outdir /Users/josephgorenflo/Documents/traceagentmain/extraction/<sheet>/
+```
+
+Otherwise outputs land in the worktree-local working directory and
+become hard to find.
+
+`.gitignore` rules in each worktree:
 
 ```
 extraction_results/      # legacy, no longer used
 extraction_sheet_*/      # legacy, no longer used
-extraction/              # current scratch dir
-pipeline_500dpi/         # pipeline scratch
+extraction/              # main-repo unified scratch (regeneratable)
+pipeline_500dpi/         # pipeline scratch (per-worktree, branch-tied)
 golden/*/*               # everything per-sheet…
 !golden/*/counts.json    # …except the expected counts
 !golden/manifest.json    # and the catalog
