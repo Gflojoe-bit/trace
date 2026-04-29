@@ -39,11 +39,16 @@ expected to settle when the rectangle-finder work lands on
 that work merges forward** — they're the diagnostic signal that
 the rectangle finder needs attention.
 
-`10_sheet_102` and `10_sheet_103` were re-baselined at the same
-time the motor-pin regex landed (segments / nets / dots /
-rectangles all shifted with the new motor-terminal seeds). Those
-shifts are upstream of the rectangle finder and represent
-correct new behavior.
+`10_sheet_102` and `10_sheet_103` were re-baselined when the
+motor-pin regex (`dacb0ca`) landed: segments / nets / dots /
+rectangles all shifted with the new motor-terminal seeds.
+
+`10_sheet_102` was re-baselined again when Rule M (`1474047`)
+landed: it synthesizes missing motor-pin sibling labels (1U, 1V,
+4V, 4W on that sheet) that Google Vision dropped, adding +4
+paragraphs and propagating through to +6 segments / +14 nets /
+−3 dots. Those shifts are upstream of the rectangle finder and
+represent correct new behavior.
 
 ## What `check_golden.py` is sensitive to
 
