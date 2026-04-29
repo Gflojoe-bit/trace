@@ -74,6 +74,32 @@ Split rules applied in order:
     Since the original is one glyph, the sub-bboxes come from a
     proportional character-count split (same technique as Rule G).
 
+  Rule M  SYNTHESIZE_MOTOR_ROW_SIBLINGS
+    Google Vision occasionally drops some motor-terminal labels even
+    when they're visually present (sheet 102 misses 1U, 1V, 4V, 4W
+    despite detecting 1W and 4U).  Rule M fills the gaps using the
+    geometric regularity of motor-terminal triplets:
+
+      Motor pins always come in U/V/W triplets, ~230 px apart at
+      500 DPI on Noell drawings.  If a 'motor instance' (paragraphs
+      sharing the same digit prefix and y-row) is missing one or
+      two of U/V/W, predict the missing positions from detected
+      siblings' spacing.
+
+    Algorithm:
+      1. Find all '^[1-9][UVWuvw]$' paragraphs.
+      2. Group by (digit, y±15px) -> motor instance.
+      3. For instances with 2+ siblings, derive local spacing.
+      4. Compute sheet-wide median spacing from all 2+-sibling rows.
+      5. For instances with <3 siblings, synthesize the missing ones
+         using local spacing (preferred) or sheet-wide median.
+      6. Synthesized paragraphs get synthesized=True, rule='M',
+         and origin_idx=-1.
+
+    Skipped if no row on the sheet has 2+ siblings (no spacing to
+    derive).  Case (upper/lower) of synthesized siblings follows
+    majority of detected siblings in the same instance.
+
   Rule L  STRIP_LEADING_NOISE_DOT
     Google occasionally prepends a stray '.' to a slash cross-ref:
     './4.2' instead of '/4.2'.  On Noell drawings this leading '.'
@@ -752,6 +778,153 @@ def _classify_for_fuzz(token: str, known_phases: Set[str],
     return None
 
 
+_MOTOR_TERMINAL_RE = re.compile(r"^([1-9])([UVWuvw])$")
+
+
+def _synthesize_motor_row_siblings(out: List[Dict],
+                                   y_tolerance: int = 15) -> List[Dict]:
+    """Rule M: append synthesized motor-terminal paragraphs to fill
+    partial U/V/W rows.
+
+    Returns a list of new synthesized paragraph dicts to append to
+    `out`.  Returns [] if no motor terminals are detected, or if no
+    row has 2+ siblings to derive spacing from.
+
+    Each synthesized paragraph has:
+      - text_normalized matching '\\d[UVWuvw]'
+      - rule='M', origin_idx=-1, synthesized=True
+      - tight=False (bbox not from glyph data)
+      - synthesized_from: list of origin_idx of detected siblings
+    """
+    import statistics
+    from collections import defaultdict
+
+    # Collect motor terminal paragraphs with parsed (digit, letter, idx)
+    motors = []
+    for p in out:
+        text = p.get("text_normalized") or p.get("text_nospace", "")
+        if text.startswith("*"):
+            text = text[1:]
+        m = _MOTOR_TERMINAL_RE.match(text)
+        if not m:
+            continue
+        motors.append({
+            "digit": m.group(1),
+            "letter": m.group(2),
+            "letter_idx": "uvw".index(m.group(2).lower()),
+            "x": p["x"], "y": p["y"],
+            "width": p["width"], "height": p["height"],
+            "cx": p["x"] + p["width"] // 2,
+            "cy": p["y"] + p["height"] // 2,
+            "para": p,
+        })
+
+    if not motors:
+        return []
+
+    # Group by digit; within each digit, group consecutive y values
+    # (within y_tolerance) into motor instances.
+    instances = []
+    by_digit = defaultdict(list)
+    for m in motors:
+        by_digit[m["digit"]].append(m)
+
+    for digit, members in by_digit.items():
+        members.sort(key=lambda mm: mm["cy"])
+        groups = [[members[0]]]
+        for mm in members[1:]:
+            if abs(mm["cy"] - groups[-1][-1]["cy"]) <= y_tolerance:
+                groups[-1].append(mm)
+            else:
+                groups.append([mm])
+        for g in groups:
+            instances.append({"digit": digit, "members": g})
+
+    # Sheet-wide median spacing — from all instances with 2+ members.
+    all_spacings = []
+    for inst in instances:
+        if len(inst["members"]) < 2:
+            continue
+        sorted_m = sorted(inst["members"], key=lambda mm: mm["letter_idx"])
+        for i in range(1, len(sorted_m)):
+            dx = sorted_m[i]["cx"] - sorted_m[i - 1]["cx"]
+            di = sorted_m[i]["letter_idx"] - sorted_m[i - 1]["letter_idx"]
+            if di > 0:
+                all_spacings.append(dx / di)
+
+    if not all_spacings:
+        # No sheet-wide spacing to fall back on.  Skip synthesis for
+        # rows with only one detected sibling.
+        sheet_spacing = None
+    else:
+        sheet_spacing = statistics.median(all_spacings)
+
+    synthesized = []
+    for inst in instances:
+        members = inst["members"]
+        digit = inst["digit"]
+        present_letters = {mm["letter_idx"] for mm in members}
+        missing_letters = {0, 1, 2} - present_letters
+        if not missing_letters:
+            continue
+
+        # Choose spacing
+        if len(members) >= 2:
+            local = []
+            sorted_m = sorted(members, key=lambda mm: mm["letter_idx"])
+            for i in range(1, len(sorted_m)):
+                dx = sorted_m[i]["cx"] - sorted_m[i - 1]["cx"]
+                di = sorted_m[i]["letter_idx"] - sorted_m[i - 1]["letter_idx"]
+                if di > 0:
+                    local.append(dx / di)
+            spacing = statistics.median(local) if local else sheet_spacing
+        else:
+            spacing = sheet_spacing
+
+        if spacing is None:
+            # Single sibling and no fallback — skip.
+            continue
+
+        # Reference: leftmost detected sibling
+        ref = min(members, key=lambda mm: mm["letter_idx"])
+        ref_cx = ref["cx"]
+        ref_idx = ref["letter_idx"]
+        cy = int(statistics.median(mm["cy"] for mm in members))
+        width = int(statistics.median(mm["width"] for mm in members))
+        height = int(statistics.median(mm["height"] for mm in members))
+
+        # Case from majority of detected siblings.
+        upper = sum(1 for mm in members if mm["letter"].isupper())
+        use_upper = upper >= (len(members) - upper)
+
+        for letter_idx in sorted(missing_letters):
+            letter = ("UVW" if use_upper else "uvw")[letter_idx]
+            text = digit + letter
+            cx = int(round(ref_cx + (letter_idx - ref_idx) * spacing))
+            x = cx - width // 2
+            y = cy - height // 2
+            synthesized.append({
+                "text_nospace": text,
+                "text_joined": text,
+                "text_normalized": text,
+                "text_kind": "note",
+                "words": [text],
+                "word_count": 1,
+                "x": x, "y": y, "width": width, "height": height,
+                "orientation": "horizontal",
+                "origin_idx": -1,
+                "sub_idx": 0,
+                "rule": "M",
+                "tight": False,
+                "synthesized": True,
+                "synthesized_from": [
+                    mm["para"].get("origin_idx", -1) for mm in members
+                ],
+            })
+
+    return synthesized
+
+
 def _strip_leading_noise_dot(p: Dict) -> bool:
     """Rule L: strip leading '.' OCR noise from './N.N' patterns.
 
@@ -1012,5 +1185,16 @@ def apply_filter(paragraphs: List[Dict], detections: List[Dict],
     for p in out:
         p["text_normalized"] = p.get("text_nospace", "")
         p["text_kind"] = classify_text_kind(p["text_normalized"])
+
+    # Rule M — synthesize missing motor-terminal siblings (e.g. 1U/1V
+    # when only 1W was OCR-detected).  Runs AFTER text_normalized and
+    # text_kind annotation so its row scan can read the same fields,
+    # and AFTER Rule C so fuzz-corrected siblings count toward the row.
+    synthesized = _synthesize_motor_row_siblings(out)
+    if synthesized:
+        for sub_idx, p in enumerate(synthesized):
+            p["origin_idx"] = -1
+            p["sub_idx"] = sub_idx
+        out.extend(synthesized)
 
     return out
