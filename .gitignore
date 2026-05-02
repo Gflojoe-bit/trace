@@ -26,6 +26,7 @@ pipeline_500dpi/
 extraction_results/
 extraction_sheet_*/
 extraction/
+extraction-archive-*
 
 # Regression fixtures: only counts.json + manifest.json are committed.
 # All other per-sheet artifacts (PNGs, segments.json, nets.json, ...)
