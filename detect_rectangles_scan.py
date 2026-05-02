@@ -1,23 +1,28 @@
 #!/usr/bin/env python3
 """Pixel-scan rectangle detector.
 
+Pipeline: residual (binary - wire mask - text mask - glyph cluster sensor)
+-> per-pixel run-length rule -> connected components -> global gap merge
+with V-blocker -> H x V grid intersection (rectangle assembly).
+
 Stages:
   1. Build masked binary (residual = ink minus wires minus text bboxes).
-  2. Text "sensor": find glyph-cluster components in the residual; zero them
-     (catches OCR misses) and remember their boxes (filters ambiguous lines).
-  3. Column / row scan: per column, collect ink ys, bridge gaps <= MAX_GAP,
-     keep runs >= MIN_LINE_LEN. Mirror for rows. Then merge sibling columns
-     (1-px-wide neighbours) into single line records.
-  4. Endpoint snap (cluster within SNAP px) + corner combine.
-  5. Two assembly methods:
-       Method A — corner pair + single-line side coverage on merged lines.
-       Method B — direct H x V grid intersection.
-  6. Emit debug PNGs + per-method JSON to --outdir.
+  2. Text "sensor": find glyph-cluster components in the residual; zero
+     them (catches OCR misses) and remember their boxes (filters
+     ambiguous lines).
+  3. Per-pixel rule: for each ink pixel compute h_run / v_run with gap
+     bridging; pixel is on H-line iff h_run >= L_MIN and h_run > v_run
+     (mirror for V). Connected components on each mask gives raw line
+     segments — gap pixels stay in the mask so dashes form one CC.
+  4. Global gap merge with V-blocker: fuse same-axis line segments whose
+     end-to-start gap <= MAX_INTRA_GAP, unless a perpendicular line
+     spans the gap region (which would mean it's a real cabinet boundary).
+  5. Rectangle assembly: H x V grid intersection. Pair every (H_top,
+     H_bot) of H lines, find V lines that span both ys, pair (V_left,
+     V_right) and emit the bbox if all 4 corners agree within tolerance.
 
-Coverage threshold (SIDE_COVERAGE) is left at None on purpose: the first
-runs print every candidate's four side coverages so we can pick the cutoff
-once we see real values. Until set, both methods accept everything that
-forms a closed 4-corner shape.
+Coverage threshold (SIDE_COVERAGE) is left at None: every closed 4-corner
+shape is accepted. Set later if borderline filtering is needed.
 """
 
 import argparse
@@ -58,22 +63,15 @@ GAP_BRIDGE     = 30
 L_MIN          = 90
 
 # ---- corner / rectangle ----
-# Per user: each line endpoint is a 25-px-radius circle. Two circles overlap
-# (H endpoint + V endpoint) iff distance between centres < 2*25 = 50 px → corner.
-CORNER_RADIUS   = 25
-CORNER_DIST     = 2 * CORNER_RADIUS  # 50
-# legacy aliases used by enumerate_method_a / enumerate_method_b
-CORNER_TOL      = CORNER_RADIUS
-SNAP            = CORNER_RADIUS
-# Method B widening: when looking for V-lines that frame a rectangle between
-# two H lines, allow V-line x to extend beyond the H intersection by this
-# much. Catches cases where an H-line is slightly shorter than the V it
-# should bound (e.g. sheet 101 leftmost bot rect: V at x=521 falls 47 px
-# outside the H-top∩H-bot intersection).
+# Tolerance for corner-agreement check inside the H x V grid assembly.
+CORNER_TOL      = 25
+# Slack on V-line span check — V must span (ya - SNAP) .. (yb + SNAP).
+SNAP            = 25
+# When looking for V-lines that frame a rectangle between two H lines, allow
+# V-line x to extend beyond the H intersection by this much. Catches cases
+# where an H-line is slightly shorter than the V it should bound.
 METHOD_B_X_PAD  = 75
-CORNER_CLUSTER  = 25  # cluster nearby corner candidates within this radius
-MIN_DIM         = 85  # smallest rectangle side — was 100, dropped to admit
-                      # the 96-px-tall (913, 1342, 2327, 1438) rect on sht 101
+MIN_DIM         = 85  # smallest rectangle side
 SIDE_BAND       = 8   # perp tolerance for binding a line to a side
 MAX_INTRA_GAP   = 600 # in-bbox gap-fill: merge two same-edge fragments inside
                       # a candidate rectangle if the end-to-start gap <= this
@@ -407,56 +405,6 @@ def merge_lines_globally(h_lines, v_lines,
     return out_h, out_v
 
 
-# ---------------- corner extraction ----------------
-
-def cluster_points(points, radius):
-    if not points:
-        return []
-    cluster_ids = [-1] * len(points)
-    clusters = []
-    for i, (px, py) in enumerate(points):
-        if cluster_ids[i] != -1:
-            continue
-        cid = len(clusters)
-        cluster_ids[i] = cid
-        members = [(px, py)]
-        for j in range(i + 1, len(points)):
-            if cluster_ids[j] != -1:
-                continue
-            qx, qy = points[j]
-            if (qx - px) ** 2 + (qy - py) ** 2 <= radius ** 2:
-                cluster_ids[j] = cid
-                members.append((qx, qy))
-        clusters.append(members)
-    out = []
-    for m in clusters:
-        cx = int(round(np.mean([p[0] for p in m])))
-        cy = int(round(np.mean([p[1] for p in m])))
-        out.append((cx, cy))
-    return out
-
-
-def find_corners(h_lines, v_lines):
-    """H endpoint circle (r=25) overlaps V endpoint circle (r=25) -> corner.
-    Two circles overlap iff distance between centres < 2*r = CORNER_DIST."""
-    h_endpoints = []
-    for (x0, x1, y) in h_lines:
-        h_endpoints.append((x0, y))
-        h_endpoints.append((x1, y))
-    v_endpoints = []
-    for (x, y0, y1) in v_lines:
-        v_endpoints.append((x, y0))
-        v_endpoints.append((x, y1))
-    corners = []
-    for (hx, hy) in h_endpoints:
-        for (vx, vy) in v_endpoints:
-            dx = hx - vx
-            dy = hy - vy
-            if dx * dx + dy * dy < CORNER_DIST * CORNER_DIST:
-                corners.append(((hx + vx) // 2, (hy + vy) // 2))
-    return corners
-
-
 # ---------------- side coverage on merged lines ----------------
 
 def best_single_line_cov(lines, side, bbox, perp_tol=SIDE_BAND,
@@ -568,58 +516,9 @@ def passes_threshold(cov):
     return min(cov.values()) >= SIDE_COVERAGE
 
 
-# ---------------- assembly: Method A (corners) ----------------
+# ---------------- rectangle assembly (H x V grid intersection) ----------------
 
-def enumerate_method_a(corners, h_lines, v_lines):
-    if not corners:
-        return []
-    corners_sorted = sorted(corners, key=lambda c: (c[1], c[0]))
-    rows = [[corners_sorted[0]]]
-    for c in corners_sorted[1:]:
-        if c[1] - rows[-1][-1][1] <= CORNER_CLUSTER:
-            rows[-1].append(c)
-        else:
-            rows.append([c])
-    row_data = []
-    for row in rows:
-        rep_y = int(np.mean([c[1] for c in row]))
-        xs = sorted(set(c[0] for c in row))
-        row_data.append((rep_y, xs))
-
-    rects = []
-    seen = set()
-    for ti, (y_top, xs_top) in enumerate(row_data):
-        for ai, x_left in enumerate(xs_top):
-            for x_right in xs_top[ai + 1:]:
-                if x_right - x_left < MIN_DIM:
-                    continue
-                for bi in range(ti + 1, len(row_data)):
-                    y_bot, xs_bot = row_data[bi]
-                    if y_bot - y_top < MIN_DIM:
-                        continue
-                    bl = any(abs(x - x_left)  <= CORNER_TOL for x in xs_bot)
-                    br = any(abs(x - x_right) <= CORNER_TOL for x in xs_bot)
-                    if not (bl and br):
-                        continue
-                    bbox = (x_left, y_top, x_right, y_bot)
-                    if bbox in seen:
-                        continue
-                    seen.add(bbox)
-                    cov, gap = measure_rect(bbox, h_lines, v_lines)
-                    accepted = passes_threshold(cov)
-                    rects.append({
-                        'bbox': [int(x_left), int(y_top),
-                                 int(x_right), int(y_bot)],
-                        'coverage': {k: round(v, 3) for k, v in cov.items()},
-                        'biggest_gap': {k: int(v) for k, v in gap.items()},
-                        'accepted': accepted,
-                    })
-    return rects
-
-
-# ---------------- assembly: Method B (H x V grid) ----------------
-
-def enumerate_method_b(h_lines, v_lines):
+def enumerate_rectangles(h_lines, v_lines):
     """Direct H x V grid: pair every (h_top, h_bot) with every (v_left, v_right)
     that span both ys, accept if 4 corners agree within CORNER_TOL.
 
@@ -694,21 +593,6 @@ def render_lines(img, h_lines, v_lines, color=(255, 200, 0)):
     return out
 
 
-def render_compare(img, rects_a, rects_b, truth_image=None):
-    base = truth_image.copy() if truth_image is not None else img.copy()
-    for r in rects_b:
-        if not r.get('accepted', True):
-            continue
-        x0, y0, x1, y1 = r['bbox']
-        cv2.rectangle(base, (x0, y0), (x1, y1), (255, 0, 0), 4)
-    for r in rects_a:
-        if not r.get('accepted', True):
-            continue
-        x0, y0, x1, y1 = r['bbox']
-        cv2.rectangle(base, (x0, y0), (x1, y1), (0, 200, 0), 5)
-    return base
-
-
 # ---------------- main ----------------
 
 def main():
@@ -718,7 +602,6 @@ def main():
     ap.add_argument('--page-json', required=True,
                     help='10_page_N_schematic.json — detections[] + paragraphs[]')
     ap.add_argument('--outdir', required=True)
-    ap.add_argument('--truth-image', default=None)
     args = ap.parse_args()
 
     img = cv2.imread(args.image)
@@ -739,29 +622,16 @@ def main():
     print(f'After global gap merge ({MAX_INTRA_GAP} px): '
           f'{len(h_lines)} H, {len(v_lines)} V')
 
-    corners = cluster_points(find_corners(h_lines, v_lines), CORNER_CLUSTER)
-    print(f'Corners: {len(corners)}')
-
-    rects_a = enumerate_method_a(corners, h_lines, v_lines)
-    rects_b = enumerate_method_b(h_lines, v_lines)
-    print(f'Method A candidates: {len(rects_a)}  '
-          f'(accepted: {sum(1 for r in rects_a if r["accepted"])})')
-    print(f'Method B candidates: {len(rects_b)}  '
-          f'(accepted: {sum(1 for r in rects_b if r["accepted"])})')
-
-    print('\nMethod A candidates (coverage / gap):')
-    for i, r in enumerate(rects_a):
+    rects = enumerate_rectangles(h_lines, v_lines)
+    accepted_count = sum(1 for r in rects if r['accepted'])
+    print(f'Rectangles: {len(rects)} (accepted: {accepted_count})')
+    for i, r in enumerate(rects):
         flag = 'OK' if r['accepted'] else '  '
-        print(f'  {flag} A{i+1} {r["bbox"]} cov={r["coverage"]} '
-              f'gap={r["biggest_gap"]}')
-    print('\nMethod B candidates (coverage / gap):')
-    for i, r in enumerate(rects_b):
-        flag = 'OK' if r['accepted'] else '  '
-        print(f'  {flag} B{i+1} {r["bbox"]} cov={r["coverage"]} '
+        print(f'  {flag} #{i+1} {r["bbox"]} cov={r["coverage"]} '
               f'gap={r["biggest_gap"]}')
 
-    # User layout: <outdir>/sheet<N>/  (one folder per sheet, derived from
-    # the trailing digits of the input PNG stem — '10_sheet_102' -> 'sheet102').
+    # Per-sheet folder: <outdir>/sheet<N>/  (derived from the trailing digits
+    # of the input PNG stem — '10_sheet_102' -> 'sheet102').
     stem = Path(args.image).stem
     digits = ''.join(c for c in stem if c.isdigit())
     sheet_short = f'sheet{digits[-3:] if len(digits) >= 3 else digits}'
@@ -769,19 +639,17 @@ def main():
     out_dir.mkdir(parents=True, exist_ok=True)
 
     cv2.imwrite(str(out_dir / f'{stem}_scan_residual.png'), residual_clean)
-    # Merged lines on the schematic — primary viz the user asked for.
     cv2.imwrite(str(out_dir / f'{stem}_merged_lines.png'),
                 render_lines(img, h_lines, v_lines))
 
-    # Method B rectangles drawn on the schematic in green — the extraction
-    # result the user wants to see.
-    rects_b_vis = img.copy()
-    for r in rects_b:
+    # Rectangles drawn in green on the schematic — primary visual output.
+    rects_vis = img.copy()
+    for r in rects:
         if not r.get('accepted', True):
             continue
         x0, y0, x1, y1 = r['bbox']
-        cv2.rectangle(rects_b_vis, (x0, y0), (x1, y1), (0, 200, 0), 6)
-    cv2.imwrite(str(out_dir / f'{stem}_rectangles_b.png'), rects_b_vis)
+        cv2.rectangle(rects_vis, (x0, y0), (x1, y1), (0, 200, 0), 6)
+    cv2.imwrite(str(out_dir / f'{stem}_rectangles.png'), rects_vis)
 
     (out_dir / f'{stem}_merged_lines.json').write_text(json.dumps({
         'sheet': stem,
@@ -799,16 +667,10 @@ def main():
                         for (x, y, w, h) in glyph_boxes],
     }, indent=2))
 
-    (out_dir / f'{stem}_rectangles_method_a.json').write_text(json.dumps({
-        'sheet': stem, 'method': 'A',
+    (out_dir / f'{stem}_rectangles.json').write_text(json.dumps({
+        'sheet': stem,
         'lines': {'h': len(h_lines), 'v': len(v_lines)},
-        'corners': len(corners),
-        'rectangles': rects_a,
-    }, indent=2))
-    (out_dir / f'{stem}_rectangles_method_b.json').write_text(json.dumps({
-        'sheet': stem, 'method': 'B',
-        'lines': {'h': len(h_lines), 'v': len(v_lines)},
-        'rectangles': rects_b,
+        'rectangles': rects,
     }, indent=2))
     print(f'\nSaved: {out_dir}/')
 
