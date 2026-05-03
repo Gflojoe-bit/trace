@@ -60,3 +60,48 @@ represent correct new behavior.
   pairing pipeline can shift by 1–2 rects when the wire-mask coverage
   changes. Treat rectangle-only failures as a re-baseline candidate,
   not a regression, when rectangle code is in flight.
+
+## 2026-05-02 — Method B (scan detector) visually validated
+
+After Method A was removed from `detect_rectangles_scan.py` (commit
+`e532883` on `claude/rectangle-fixes`), the user ran the scan detector
+on 8 sheets — section 10 (101/102/103) and the first 5 pages of
+section 11 (1, 2, 3, 4, 5) — and confirmed the rectangles **and** the
+wire traces look solid. Counts captured at this checkpoint:
+
+| Sheet | Method B rect count |
+|---|---|
+| 10/101 | 6 |
+| 10/102 | 9 |
+| 10/103 | 5 |
+| 11/1 | 7 |
+| 11/2 | 7 |
+| 11/3 | 5 |
+| 11/4 | 5 |
+| 11/5 | 0 |
+
+**Two known issues remaining before regression integration:**
+
+1. **Missed wire seed on 11/2** — single label that doesn't generate a
+   trace seed. Investigate which label is unseeded (open the trace
+   overlay, cross-reference paragraphs CSV); fix on either
+   `claude/trace-fixes` (template regex gap) or `claude/friendly-mendel`
+   (paragraph filter / OCR gap), depending on whether the label is
+   correctly OCR'd or mangled.
+
+2. **Missed rectangle on 11/3 and 11/4** — same rect missing on both
+   sheets. Merged lines look correct, so root cause is suspected to be
+   pixel-tolerance in `detect_rectangles_scan.py`'s corner pairing or
+   coverage check. Fix on `claude/rectangle-fixes`. Likely candidates:
+   `CORNER_TOL`, `METHOD_B_X_PAD`, `SIDE_COVERAGE`, or line-merge
+   threshold.
+
+After both fixes land and merge forward, **re-run the scan detector on
+all 8 sheets** to confirm new counts, then plug
+`detect_rectangles_scan.py` into `scripts/check_golden.py` and
+re-baseline `golden/<sheet>/counts.json` rectangles.
+
+The 5/7 vs 7/7 PASS state in the existing regression baseline still
+references `detect_components.py` (the old Hough-pairing detector),
+not the scan detector. That switch is the final integration step,
+gated on the two issues above.
