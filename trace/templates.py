@@ -716,7 +716,7 @@ def _find_connected_cluster(row, center_idx):
     return None
 
 
-def snap_seed_to_wire(binary, sx, sy, direction, max_scan=25, perp_scan=15):
+def snap_seed_to_wire(binary, sx, sy, direction, max_scan=25, perp_scan=22):
     """
     Starting from the naive seed (sx, sy), scan up to max_scan pixels in
     `direction` looking for the first row/column with a narrow dark
