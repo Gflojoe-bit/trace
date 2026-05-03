@@ -100,6 +100,17 @@ Split rules applied in order:
     derive).  Case (upper/lower) of synthesized siblings follows
     majority of detected siblings in the same instance.
 
+  Rule N  STRIP_LEADING_I
+    Google reads a thin vertical wire stroke immediately to the left
+    of a label as the letter 'I' and prepends it to the label text.
+    Always strip — never invent a '1' in place of the I (we don't
+    fabricate characters).  Examples:
+      'IX1' -> 'X1'    (wire stroke artifact)
+      'IPE' -> 'PE'    (wire stroke artifact)
+      'IGN' -> 'GN'    (wire stroke artifact)
+    Applied only when the stripped version matches a known label
+    pattern, so random tokens like 'IN' or 'IS' are left alone.
+
   Rule L  STRIP_LEADING_NOISE_DOT
     Google occasionally prepends a stray '.' to a slash cross-ref:
     './4.2' instead of '/4.2'.  On Noell drawings this leading '.'
@@ -925,6 +936,78 @@ def _synthesize_motor_row_siblings(out: List[Dict],
     return synthesized
 
 
+# Patterns that constitute a "valid label" for Rule N's safety check.
+# A leading-'I' token is stripped only if the bare result matches one
+# of these.  Conservative — random tokens like 'IN' or 'IS' don't match.
+_LEADING_I_PATTERNS = [
+    re.compile(r"^[A-Za-z]\d{1,2}$"),         # X1, V2, K3 — terminals
+    re.compile(r"^\d{1,3}$"),                  # 1, 14, 100 — digit terminals
+    re.compile(r"^\d[uvwpUVWP]$"),             # 2u, 4U, 3P — motor / phase pins
+    re.compile(r"^[A-Za-z0-9\-:]+PE$"),        # 10HTR1PE — PE wire labels (1+ before PE)
+    re.compile(r"^[A-Za-z0-9]+GN$"),           # 1GN, etc.
+    re.compile(r"^PE$"),                        # bare protective earth label
+    re.compile(r"^GN$"),                        # bare ground / green wire color
+]
+
+
+def _strip_leading_i(p: Dict) -> bool:
+    """Rule N: strip a leading 'I' OCR artifact from a paragraph whose
+    text starts with 'I'.  The leading I is a thin vertical wire stroke
+    that Google read as a character.  We never substitute a '1' for
+    the I — we don't fabricate characters that may not be there.
+
+    Examples:
+      'IX1' -> 'X1'     (wire stroke before X1)
+      'IPE' -> 'PE'     (wire stroke before PE)
+      'IGN' -> 'GN'     (wire stroke before GN)
+
+    Applied only when the stripped result matches a known label
+    pattern, so 'IN', 'IS', 'IT' etc. are left alone.
+
+    Returns True if the paragraph was modified.
+    """
+    text = p.get("text_nospace", "")
+    if text.startswith("*"):
+        text = text[1:]
+    if not text or not text.startswith("I") or len(text) < 2:
+        return False
+
+    stripped = text[1:]
+    if not any(rx.match(stripped) for rx in _LEADING_I_PATTERNS):
+        return False
+
+    # Update words.  Two shapes from Google to handle:
+    #   ['IX1']      (single glued token)  -> ['X1']
+    #   ['I', 'X1']  (two words)           -> ['X1']
+    words = list(p.get("words", []))
+    if not words:
+        return False
+    if len(words) == 1 and words[0].startswith("I"):
+        words = [stripped]
+    elif words[0] == "I":
+        words = words[1:]
+    elif words[0].startswith("I"):
+        words[0] = words[0][1:]
+    else:
+        return False
+
+    p["words"] = words
+    p["word_count"] = len(words)
+    p["text_nospace"] = "".join(words)
+    p["text_joined"] = " ".join(words)
+    if "text_normalized" in p:
+        p["text_normalized"] = "".join(words)
+
+    # Audit trail in the same channel as Rules C/L.
+    existing = p.get("fuzz_corrections", [])
+    existing.append({
+        "index": 0, "original": text, "corrected": stripped,
+        "rule": "N",
+    })
+    p["fuzz_corrections"] = existing
+    return True
+
+
 def _strip_leading_noise_dot(p: Dict) -> bool:
     """Rule L: strip leading '.' OCR noise from './N.N' patterns.
 
@@ -1167,6 +1250,10 @@ def apply_filter(paragraphs: List[Dict], detections: List[Dict],
     # Rule L — strip leading '.' OCR noise from './N.N' xrefs.
     for p in out:
         _strip_leading_noise_dot(p)
+
+    # Rule N — strip / substitute leading 'I' wire-stroke artifact.
+    for p in out:
+        _strip_leading_i(p)
 
     # Rule C — fuzz-correct OCR errors against known label sets.
     for p in out:
