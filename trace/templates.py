@@ -464,7 +464,7 @@ def resolve_template(template, anchor):
 
 
 def resolve_family_template(family, anchor, binary,
-                            min_hit_ratio=0.7, snap_radius=15,
+                            min_hit_ratio=0.7, snap_radius=25,
                             forward_reach=25):
     """
     Resolve a multi-variant device family (CB, MSP, ...) against one
