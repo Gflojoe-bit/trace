@@ -301,6 +301,7 @@ def load_text_anchors(csv_path):
         fieldnames = reader.fieldnames or []
         use_nospace = 'text_nospace' in fieldnames
         has_orient = 'orientation' in fieldnames
+        has_fuzz   = 'fuzz_corrected' in fieldnames
         for row in reader:
             if use_nospace:
                 text = row['text_nospace'].strip()
@@ -308,6 +309,14 @@ def load_text_anchors(csv_path):
                     text = text[1:]
             else:
                 text = row['text'].strip()
+            fuzz = (row.get('fuzz_corrected') or '').strip() if has_fuzz else ''
+            # Rule N strips a leading 'I' that was actually a thin vertical
+            # wire stroke abutting the label glyph. When that happens, the
+            # label sits ON a vertical wire — encode this so terminal
+            # resolvers can suppress horizontal seeds.
+            on_vert_wire = bool(fuzz and '->' in fuzz
+                                and fuzz.split('->')[0].startswith('I')
+                                and not fuzz.split('->')[1].startswith('I'))
             anchors.append({
                 'sheet':  row['sheet'],
                 'text':   text,
@@ -318,6 +327,8 @@ def load_text_anchors(csv_path):
                 'cx':     int(row['center_x']),
                 'cy':     int(row['center_y']),
                 'orient': row['orientation'] if has_orient else 'horizontal',
+                'fuzz_corrected': fuzz,
+                'on_vert_wire':   on_vert_wire,
             })
     return anchors
 
@@ -464,7 +475,7 @@ def resolve_template(template, anchor):
 
 
 def resolve_family_template(family, anchor, binary,
-                            min_hit_ratio=0.7, snap_radius=15,
+                            min_hit_ratio=0.7, snap_radius=25,
                             forward_reach=25):
     """
     Resolve a multi-variant device family (CB, MSP, ...) against one
@@ -583,21 +594,37 @@ def resolve_xref_template(template, anchor, binary=None):
                      and not (h >= 40 and h >= w * 1.5))
 
     if is_horizontal:
-        seed_y = cy
+        # Default: place both seeds at the label's cy. If a wire extends
+        # past either bbox edge, snap that side's seed-y to the wire row.
+        # Mirrors the above/below scan strategy used for vertical xrefs.
+        # Scanning INSIDE the bbox doesn't work — the label glyphs there
+        # contribute false dark pixels that drown out the actual wire.
+        seed_y_left  = cy
+        seed_y_right = cy
         top_x = bl - margin
         bot_x = br + margin
         if binary is not None:
-            best_y = _find_continuous_dark_line(
+            # Scan LEFT of bbox for a horizontal wire ending at the label.
+            best_y_left = _find_continuous_dark_line(
                 binary, axis='H',
                 scan_lo=bt - margin, scan_hi=bb + margin + 1,
-                span_lo=bl - margin, span_hi=br + margin + 1,
+                span_lo=bl - 120, span_hi=bl - 5,
                 min_run=40,
             )
-            if best_y is not None:
-                seed_y = best_y
+            if best_y_left is not None:
+                seed_y_left = best_y_left
+            # Scan RIGHT of bbox for a horizontal wire starting at label.
+            best_y_right = _find_continuous_dark_line(
+                binary, axis='H',
+                scan_lo=bt - margin, scan_hi=bb + margin + 1,
+                span_lo=br + 5, span_hi=br + 120,
+                min_run=40,
+            )
+            if best_y_right is not None:
+                seed_y_right = best_y_right
         seeds = {
-            'left':  (top_x, seed_y, 'left'),
-            'right': (bot_x, seed_y, 'right'),
+            'left':  (top_x, seed_y_left,  'left'),
+            'right': (bot_x, seed_y_right, 'right'),
         }
     else:   # vertical
         top_x = cx
@@ -831,7 +858,13 @@ def resolve_terminal_template(template, anchor, binary=None, ch=None,
     h_px = bb - bt
     w_px = br - bl
     tall_aspect = h_px >= 40 and h_px >= w_px * 1.5
-    if on_shared_row or tall_aspect:
+    # Rule-N footprint: if the OCR token had a leading 'I' that was
+    # stripped by Rule N, the 'I' was actually a thin vertical wire
+    # stroke abutting the label. The label therefore sits ON a vertical
+    # wire — only emit up/down seeds, never horizontal (which would
+    # trace along nothing or worse, corner onto an unrelated bus).
+    on_vert_wire = bool(anchor.get('on_vert_wire'))
+    if on_shared_row or tall_aspect or on_vert_wire:
         seeds = {k: v for k, v in seeds.items() if k in ('up', 'down')}
 
     return {
@@ -842,6 +875,7 @@ def resolve_terminal_template(template, anchor, binary=None, ch=None,
         'seeds':      seeds,
         'dot_center': dot_center,          # None if no dot was found
         'on_shared_row': on_shared_row,    # True = suppressed horizontal seeds
+        'on_vert_wire':  on_vert_wire,     # True = Rule-N corrected from leading-I
     }
 
 
