@@ -583,21 +583,37 @@ def resolve_xref_template(template, anchor, binary=None):
                      and not (h >= 40 and h >= w * 1.5))
 
     if is_horizontal:
-        seed_y = cy
+        # Default: place both seeds at the label's cy. If a wire extends
+        # past either bbox edge, snap that side's seed-y to the wire row.
+        # Mirrors the above/below scan strategy used for vertical xrefs.
+        # Scanning INSIDE the bbox doesn't work — the label glyphs there
+        # contribute false dark pixels that drown out the actual wire.
+        seed_y_left  = cy
+        seed_y_right = cy
         top_x = bl - margin
         bot_x = br + margin
         if binary is not None:
-            best_y = _find_continuous_dark_line(
+            # Scan LEFT of bbox for a horizontal wire ending at the label.
+            best_y_left = _find_continuous_dark_line(
                 binary, axis='H',
                 scan_lo=bt - margin, scan_hi=bb + margin + 1,
-                span_lo=bl - margin, span_hi=br + margin + 1,
+                span_lo=bl - 120, span_hi=bl - 5,
                 min_run=40,
             )
-            if best_y is not None:
-                seed_y = best_y
+            if best_y_left is not None:
+                seed_y_left = best_y_left
+            # Scan RIGHT of bbox for a horizontal wire starting at label.
+            best_y_right = _find_continuous_dark_line(
+                binary, axis='H',
+                scan_lo=bt - margin, scan_hi=bb + margin + 1,
+                span_lo=br + 5, span_hi=br + 120,
+                min_run=40,
+            )
+            if best_y_right is not None:
+                seed_y_right = best_y_right
         seeds = {
-            'left':  (top_x, seed_y, 'left'),
-            'right': (bot_x, seed_y, 'right'),
+            'left':  (top_x, seed_y_left,  'left'),
+            'right': (bot_x, seed_y_right, 'right'),
         }
     else:   # vertical
         top_x = cx
