@@ -61,6 +61,53 @@ represent correct new behavior.
   changes. Treat rectangle-only failures as a re-baseline candidate,
   not a regression, when rectangle code is in flight.
 
+## 2026-05-03 — Golden baseline switched to scan detector (8/8 PASS)
+
+`scripts/check_golden.py` now invokes `detect_rectangles_scan.py`
+(Method B, scan-based) instead of the old `detect_components.py`
+(Hough-line pairing). All 8 sheets pass cleanly against the new
+baseline:
+
+| Sheet | paragraphs | segments | nets | buses | dots | rectangles |
+|---|---|---|---|---|---|---|
+| 10/101 | 169 | 125 | 71 | 1 | 21 | 9 |
+| 10/102 | 216 | 192 | 95 | 18 | 49 | 9 |
+| 10/103 | 109 | 84 | 53 | 0 | 24 | 5 |
+| 11/1 | 177 | 193 | 110 | 5 | 15 | 7 |
+| 11/2 | 182 | 193 | 109 | 5 | 14 | 7 |
+| 11/3 | 71 | 92 | 61 | 0 | 3 | 6 |
+| 11/4 | 70 | 92 | 62 | 0 | 3 | 6 |
+| 11/5 | 61 | 88 | 55 | 0 | 0 | 0 |
+
+Sheet 11/3 was added to the manifest at this checkpoint (was
+previously not in the regression set; included now because it
+exercises both Rule K and the scan detector's clean handling of
+the SS1 selector-switch geometry).
+
+This baseline incorporates all the recent text-merge / tracer /
+scan-detector work that landed across `claude/friendly-mendel`,
+`claude/trace-fixes`, and `claude/rectangle-fixes`:
+
+- Rules K, L, M, N (paragraph filter)
+- Motor-pin terminal regex
+- Family resolver `snap_radius` widened 15→25
+- XREF y-snap scans past bbox edges, not inside
+- Horizontal-seed block for Rule-N-corrected anchors
+- Two-pass enumeration removed from scan detector (clean wires
+  mask SS1 directly, two-pass was redundant)
+- Flat output layout (scan detector writes alongside other per-
+  sheet artifacts, no nested sub-folder)
+
+Use this as the new reference for the next set of sheets. When
+adding new sheets to the regression, follow the same pattern:
+
+1. Run the full pipeline + tracer + scan detector on the new sheet.
+2. Add it to `golden/manifest.json` with pdf + page + note.
+3. Capture counts into `golden/<sheet_id>/counts.json`.
+4. Re-run `python3 scripts/check_golden.py` to confirm 100% PASS.
+
+---
+
 ## 2026-05-02 — Method B (scan detector) visually validated
 
 After Method A was removed from `detect_rectangles_scan.py` (commit
