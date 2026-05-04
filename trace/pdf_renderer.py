@@ -35,6 +35,15 @@ class PDFRenderer:
         self.cache_dir.mkdir(exist_ok=True)
         self.boundaries = load_boundaries(boundary_path)
 
+    def _assert_dpi_matches(self, dpi: int) -> None:
+        authored = self.boundaries.get("render_dpi") if self.boundaries else None
+        if authored and dpi != authored:
+            raise RuntimeError(
+                f"DPI mismatch: boundary_dimensions.json was authored at "
+                f"{authored} DPI, but renderer was called at {dpi} DPI. "
+                f"Re-run with --dpi {authored} or update boundary_dimensions.json."
+            )
+
     def _cache_path(self, pdf_path: str, page_num: int, suffix: str = "",
                     dpi: int = None) -> Path:
         """Compute cache file path for a rendered page.
@@ -57,7 +66,7 @@ class PDFRenderer:
         doc.close()
         return count
 
-    def render_page(self, pdf_path: str, page_num: int, dpi: int = 200) -> str:
+    def render_page(self, pdf_path: str, page_num: int, dpi: int = 500) -> str:
         """
         Render a full PDF page to PNG.
 
@@ -89,7 +98,7 @@ class PDFRenderer:
         doc.close()
         return str(cache_path)
 
-    def render_title_block(self, pdf_path: str, page_num: int, dpi: int = 200) -> dict:
+    def render_title_block(self, pdf_path: str, page_num: int, dpi: int = 500) -> dict:
         """
         Render the RED zone (L-shape) as two crops:
           box_a: section and location (=10, +E3)
@@ -109,6 +118,8 @@ class PDFRenderer:
         if not self.boundaries:
             raise RuntimeError("boundary_dimensions.json not found")
 
+        self._assert_dpi_matches(dpi)
+
         full_path = self.render_page(pdf_path, page_num, dpi)
         img = Image.open(full_path)
 
@@ -126,7 +137,7 @@ class PDFRenderer:
 
         return {"box_a": str(cache_a), "box_b": str(cache_b)}
 
-    def render_schematic_area(self, pdf_path: str, page_num: int, dpi: int = 200) -> str:
+    def render_schematic_area(self, pdf_path: str, page_num: int, dpi: int = 500) -> str:
         """
         Render the GREEN zone — schematic data area.
         Uses boundary_dimensions.json for exact pixel coordinates.
@@ -140,6 +151,8 @@ class PDFRenderer:
 
         if not self.boundaries:
             raise RuntimeError("boundary_dimensions.json not found")
+
+        self._assert_dpi_matches(dpi)
 
         full_path = self.render_page(pdf_path, page_num, dpi)
         img = Image.open(full_path)

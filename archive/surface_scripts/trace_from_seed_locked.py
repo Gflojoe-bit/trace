@@ -1,0 +1,739 @@
+#!/usr/bin/env python3
+"""
+Locked-sensor wire tracer — fork of trace_from_seed.py using gap-aware sensors.
+
+Key innovation: sensor functions only count dark pixels CONNECTED to the
+locked crosshair position. Neighbor wires that fall within scan range but
+aren't directly connected to our wire are discarded.
+
+Two new sensor primitives:
+  locked_scan(binary, cx, cy, orient, wire_radius=7)
+    Returns (width, on_wire, dark_center) for the connected dark cluster
+    around (cx, cy). Stops at gaps — ignores dark pixels not touching our cluster.
+
+  locked_arm(binary, cx, cy, direction, arm_start=14, arm_end=20)
+    Counts dark pixels in the arm direction only if they're connected
+    (d=N dark and d=N+1 also dark). Once a gap appears, stops counting.
+    Disconnected dark pixels past the gap belong to a different wire.
+
+These replace the wider scan that was picking up neighboring parallel wires
+and creating false bump/drift signals at tight junctions like the Z pattern
+between L1/L2/L3 at the boundary line.
+
+All other rules (corners, dots, labels, blades, T-terminate, 100px probe)
+work on top of the new sensor readings.
+
+Usage:
+    python3 trace_from_seed_locked.py --seed L1_top
+    python3 trace_from_seed_locked.py --seed L2_bot
+"""
+import cv2
+import numpy as np
+import argparse
+from pathlib import Path
+
+from crosshair_tracer import (
+    Crosshair, find_center, probe_path,
+    CIRCLE_RADIUS, DOT_RADIUS, TIP_LENGTH,
+    DIR_DX, DIR_DY, PERPS, ORIENT, OPPOSITE,
+    DOT_FILL_THRESHOLD, FWD_COMMIT_STEPS,
+)
+
+# Cable label rules
+LABEL_MIN_STEPS = 3
+LABEL_MAX_STEPS = 10
+LABEL_MIN_WIDTH_RATIO = 2.0
+LABEL_SYM_TOLERANCE = 3
+
+# Blade rules
+BLADE_BUMP_MIN = 5
+BLADE_DRIFT_WINDOW = 30
+BLADE_DRIFT_MIN = 3
+
+# Coil noise filter: if we've seen multiple bumps in a short span,
+# suppress blade drift-watch — we're passing through a coil.
+COIL_BUMP_COUNT = 2       # 2+ bumps in window = coil zone
+COIL_BUMP_WINDOW = 60     # steps over which to count bumps
+COIL_SUPPRESS_STEPS = 200  # after coil detected, suppress blade for N steps
+
+# Locked sensor defaults
+WIRE_RADIUS = 7      # half-width of the locked scan window
+ARM_START = 14       # arm samples start at this distance from center
+ARM_END = 20         # and end at this distance
+
+
+# =============================================================================
+# Locked sensor primitives
+# =============================================================================
+
+def locked_scan(binary, cx, cy, orient, wire_radius=WIRE_RADIUS):
+    """
+    Measure wire width and center using only the dark cluster CONNECTED
+    to the locked position (cx, cy).
+
+    Returns dict:
+        'width': connected cluster width in pixels (0 if gap or not on wire)
+        'on_wire': True if locked center is on a dark pixel
+        'dark_center': position of the cluster midpoint (for blade drift)
+        'left_ext': extent to the left of center (V orient) or up (H)
+        'right_ext': extent to the right of center (V orient) or down (H)
+    """
+    H, W = binary.shape
+    if orient == 'V':
+        lo = max(0, cx - wire_radius)
+        hi = min(W, cx + wire_radius + 1)
+        row = binary[cy, lo:hi].astype(bool)
+        center_idx = cx - lo
+    else:
+        lo = max(0, cy - wire_radius)
+        hi = min(H, cy + wire_radius + 1)
+        row = binary[lo:hi, cx].astype(bool)
+        center_idx = cy - lo
+
+    if not np.any(row):
+        return {'width': 0, 'on_wire': False, 'dark_center': None,
+                'left_ext': 0, 'right_ext': 0}
+
+    n = len(row)
+
+    # Find the connected cluster around center_idx
+    if row[center_idx]:
+        # On wire — expand left and right until gap
+        left = center_idx
+        while left > 0 and row[left - 1]:
+            left -= 1
+        right = center_idx
+        while right < n - 1 and row[right + 1]:
+            right += 1
+        on_wire = True
+    else:
+        # Off wire — find nearest connected cluster (for drift tracking)
+        nearest = None
+        for d in range(1, wire_radius + 1):
+            li = center_idx - d
+            ri = center_idx + d
+            if li >= 0 and row[li]:
+                nearest = li
+                break
+            if ri < n and row[ri]:
+                nearest = ri
+                break
+        if nearest is None:
+            return {'width': 0, 'on_wire': False, 'dark_center': None,
+                    'left_ext': 0, 'right_ext': 0}
+        left = nearest
+        while left > 0 and row[left - 1]:
+            left -= 1
+        right = nearest
+        while right < n - 1 and row[right + 1]:
+            right += 1
+        on_wire = False
+
+    width = right - left + 1
+    cluster_mid = (left + right) // 2
+    dark_center = lo + cluster_mid
+
+    return {
+        'width': width,
+        'on_wire': on_wire,
+        'dark_center': dark_center,
+        'left_ext': center_idx - left,
+        'right_ext': right - center_idx,
+    }
+
+
+def detect_fuse_body(binary, cx, cy, orient, radius=25):
+    """
+    When locked_scan reports off_wire, check if we're inside a fuse body.
+    A fuse body has a hollow rectangular outline — two narrow vertical/horizontal
+    clusters straddling the wire centerline.
+
+    Returns True if signature matches: exactly two clusters, each narrow (<=8px),
+    placed symmetrically (~10-18px from center), with a gap in the middle.
+    """
+    H, W = binary.shape
+    if orient == 'V':
+        lo = max(0, cx - radius)
+        hi = min(W, cx + radius + 1)
+        row = binary[cy, lo:hi].astype(bool)
+        center_idx = cx - lo
+    else:
+        lo = max(0, cy - radius)
+        hi = min(H, cy + radius + 1)
+        row = binary[lo:hi, cx].astype(bool)
+        center_idx = cy - lo
+
+    if not np.any(row):
+        return False
+
+    # Find clusters
+    clusters = []
+    in_c = False
+    cs = 0
+    for i, v in enumerate(row):
+        if v and not in_c:
+            cs = i
+            in_c = True
+        elif not v and in_c:
+            clusters.append((cs, i - 1))
+            in_c = False
+    if in_c:
+        clusters.append((cs, len(row) - 1))
+
+    if len(clusters) != 2:
+        return False
+
+    (l1, l2), (r1, r2) = clusters
+    lw = l2 - l1 + 1
+    rw = r2 - r1 + 1
+    # Each side narrow (outline lines, not solid bodies)
+    if lw > 8 or rw > 8:
+        return False
+    # Gap between them must straddle center
+    if l2 >= center_idx or r1 <= center_idx:
+        return False
+    # Roughly symmetric about center (within 5 px)
+    left_off = center_idx - (l1 + l2) // 2
+    right_off = (r1 + r2) // 2 - center_idx
+    if abs(left_off - right_off) > 5:
+        return False
+    # Both sides within expected range (10-18 px from center)
+    if not (8 <= left_off <= 20 and 8 <= right_off <= 20):
+        return False
+    return True
+
+
+def locked_arm(binary, cx, cy, direction, arm_start=ARM_START, arm_end=ARM_END):
+    """
+    Sample an arm from (cx, cy) in `direction`. Count only dark pixels
+    that are contiguously connected from the first dark pixel hit.
+    A gap ends counting — dark pixels past the gap belong to another wire.
+
+    Returns (fill_ratio, first_dark_dist, broke)
+        fill_ratio: fraction of arm positions that were connected dark
+        first_dark_dist: distance of first dark pixel (None if none)
+        broke: True if there was a gap-then-dark break
+    """
+    H, W = binary.shape
+    dx = DIR_DX[direction]
+    dy = DIR_DY[direction]
+    first_dark = None
+    last_connected = None
+    dark_count = 0
+    total = 0
+    broke = False
+    for d in range(arm_start, arm_end + 1):
+        nx = cx + dx * d
+        ny = cy + dy * d
+        if not (0 <= nx < W and 0 <= ny < H):
+            break
+        total += 1
+        is_dark = binary[ny, nx] > 0
+        if is_dark:
+            if first_dark is None:
+                first_dark = d
+                last_connected = d
+                dark_count = 1
+            elif d == last_connected + 1:
+                last_connected = d
+                dark_count += 1
+            else:
+                broke = True
+                # Disconnected — do NOT count this pixel
+    ratio = dark_count / total if total > 0 else 0.0
+    return ratio, first_dark, broke
+
+
+# =============================================================================
+# Main trace function — same rules as trace_from_seed, new sensors
+# =============================================================================
+
+def trace_slope(binary, start_x, start_y, direction, ch, label=''):
+    """
+    Slope-locked trace using locked_scan/locked_arm sensors.
+    Returns (paths, events, branches).
+    """
+    H, W = binary.shape
+    x, y = float(start_x), float(start_y)
+    orient = ORIENT[direction]
+    dx_s, dy_s = DIR_DX[direction], DIR_DY[direction]
+
+    # Phase 1: slope from first 20 steps using tight scan
+    centers = []
+    ix, iy = int(x), int(y)
+    for _ in range(20):
+        loc = locked_scan(binary, ix, iy, orient, wire_radius=5)
+        if loc['on_wire'] and loc['dark_center'] is not None:
+            if orient == 'V':
+                centers.append((float(loc['dark_center']), float(iy)))
+                ix = loc['dark_center']
+            else:
+                centers.append((float(ix), float(loc['dark_center'])))
+                iy = loc['dark_center']
+        ix += dx_s
+        iy += dy_s
+
+    if len(centers) >= 10:
+        if orient == 'V':
+            slope = (centers[-1][0] - centers[0][0]) / len(centers)
+        else:
+            slope = (centers[-1][1] - centers[0][1]) / len(centers)
+    else:
+        slope = 0.0
+
+    x = centers[0][0] if centers else float(start_x)
+    y = centers[0][1] if centers else float(start_y)
+
+    all_paths = [[(int(x), int(y))]]
+    events = []
+    branches = []
+
+    # State
+    fwd_dead_count = 0
+    committed = False
+    max_left = max_right = 0.0
+    drift_positions = []
+    in_dot = False
+    dot_arms_seen = set()
+    clean_steps = 0
+    width_baseline = 6
+    width_samples = []
+
+    # Bump state (for label/blade detection)
+    in_bump = False
+    bump_start_step = 0
+    bump_start_xy = (0, 0)
+    bump_was_asymmetric = False
+    bump_both_arms = False
+    bump_any_arm = False
+
+    # Blade drift watch
+    drift_watch = False
+    drift_start_step = 0
+    drift_start_center = 0
+
+    # Coil noise suppression — track recent bump-end steps
+    recent_bump_ends = []
+    coil_suppress_until = -1
+
+    # Fuse pass-through state
+    in_fuse = False
+    fuse_start_step = 0
+
+    last_pos = (-1, -1)
+    stall_count = 0
+    for step in range(50000):
+        ix, iy = int(round(x)), int(round(y))
+        # Stall detection (safety)
+        if (ix, iy) == last_pos:
+            stall_count += 1
+            if stall_count > 50:
+                events.append({'type': 'stall', 'x': ix, 'y': iy, 'step': step})
+                break
+        else:
+            stall_count = 0
+            last_pos = (ix, iy)
+        if not (0 <= ix < W and 0 <= iy < H):
+            events.append({'type': 'boundary', 'step': step})
+            break
+
+        # === SENSORS ===
+        loc = locked_scan(binary, ix, iy, orient, wire_radius=WIRE_RADIUS)
+        width = loc['width']
+        le = loc['left_ext']
+        re = loc['right_ext']
+        dark_center = loc['dark_center']
+        on_wire = loc['on_wire']
+
+        # Forward arm: locked, in direction of travel
+        fwd_ratio, _, _ = locked_arm(binary, ix, iy, direction)
+        fwd = fwd_ratio
+
+        p1, p2 = PERPS[direction]
+        left_ratio, _, _ = locked_arm(binary, ix, iy, p1)
+        right_ratio, _, _ = locked_arm(binary, ix, iy, p2)
+        left_arm = left_ratio
+        right_arm = right_ratio
+
+        # Dot + circle still use the original Crosshair (they're connected by design)
+        dot_val = ch.dot_fill(binary, ix, iy)
+        circle = ch.circle_fill(binary, ix, iy)
+
+        all_paths[-1].append((ix, iy))
+
+        # === FUSE PASS-THROUGH ===
+        # Locked sensor lost the wire AND wider scan reveals a fuse-body
+        # signature (two narrow symmetric outline clusters straddling center).
+        # Just walk forward through the body until locked picks up the wire.
+        if not in_fuse and not on_wire and not in_dot:
+            if detect_fuse_body(binary, ix, iy, orient):
+                in_fuse = True
+                fuse_start_step = step
+                events.append({'type': 'fuse_enter', 'x': ix, 'y': iy, 'step': step})
+                # Reset bump/drift state so we don't false-fire after exiting
+                in_bump = False
+                drift_watch = False
+                fwd_dead_count = 0
+
+        if in_fuse:
+            # Try to exit: locked sensor recovered (back on a clean wire)
+            if on_wire and 0 < width <= 8:
+                in_fuse = False
+                events.append({'type': 'fuse_exit', 'x': ix, 'y': iy, 'step': step})
+                # Snap to dark center to recenter on the wire
+                if dark_center is not None:
+                    if orient == 'V':
+                        x = float(dark_center)
+                    else:
+                        y = float(dark_center)
+                # Reset committed state — we're back on a clean wire and
+                # need fresh bump/blade detection on the post-fuse path.
+                committed = False
+                fwd_dead_count = 0
+                max_left = max_right = 0.0
+                width_samples = []
+            else:
+                # Safety: bail out if we've been in fuse too long (>120 px)
+                if step - fuse_start_step > 120:
+                    in_fuse = False
+                    events.append({'type': 'fuse_giveup', 'x': ix, 'y': iy, 'step': step})
+                else:
+                    # Plow forward — no commit, no bump, no dot, no nothing
+                    x += dx_s
+                    y += dy_s
+                    continue
+
+        # Baseline update on clean wire
+        if (not in_bump and not committed and 0 < width <= 8
+                and left_arm == 0 and right_arm == 0 and fwd >= 0.8):
+            width_samples.append(width)
+            if len(width_samples) > 30:
+                width_samples.pop(0)
+            if len(width_samples) >= 10:
+                width_baseline = int(np.median(width_samples))
+
+        threshold = max(12, int(width_baseline * LABEL_MIN_WIDTH_RATIO))
+
+        # === BLADE DRIFT WATCH ===
+        if drift_watch:
+            elapsed = step - drift_start_step
+            if left_arm >= 0.4 or right_arm >= 0.4:
+                drift_watch = False  # corner/crossing, not blade
+            elif dark_center is not None:
+                drift = abs(dark_center - drift_start_center)
+                if drift >= BLADE_DRIFT_MIN:
+                    events.append({
+                        'type': 'blade',
+                        'x': ix, 'y': iy,
+                        'drift': drift,
+                        'elapsed': elapsed,
+                        'step': step,
+                    })
+                    break
+                elif elapsed >= BLADE_DRIFT_WINDOW:
+                    drift_watch = False
+
+        # === WIDTH BUMP DETECTION (labels + blade eligibility) ===
+        if not in_dot and not committed:
+            if not in_bump and width >= threshold:
+                in_bump = True
+                bump_start_step = step
+                bump_start_xy = (ix, iy)
+                bump_was_asymmetric = abs(le - re) > LABEL_SYM_TOLERANCE
+                bump_both_arms = (left_arm >= 0.4 and right_arm >= 0.4)
+                bump_any_arm = (left_arm >= 0.4 or right_arm >= 0.4)
+            elif in_bump:
+                if width >= threshold:
+                    if abs(le - re) > LABEL_SYM_TOLERANCE:
+                        bump_was_asymmetric = True
+                    if left_arm >= 0.4 and right_arm >= 0.4:
+                        bump_both_arms = True
+                    if left_arm >= 0.4 or right_arm >= 0.4:
+                        bump_any_arm = True
+                else:
+                    bump_len = step - bump_start_step
+                    if (LABEL_MIN_STEPS <= bump_len <= LABEL_MAX_STEPS
+                            and not bump_was_asymmetric
+                            and not bump_both_arms):
+                        events.append({
+                            'type': 'label',
+                            'x': bump_start_xy[0], 'y': bump_start_xy[1],
+                            'len': bump_len, 'step': step,
+                        })
+                    # Coil noise tracking: count recent bump ends
+                    recent_bump_ends.append(step)
+                    recent_bump_ends = [s for s in recent_bump_ends
+                                        if step - s <= COIL_BUMP_WINDOW]
+                    if len(recent_bump_ends) >= COIL_BUMP_COUNT:
+                        coil_suppress_until = step + COIL_SUPPRESS_STEPS
+
+                    # Blade eligibility: bump with no arms, not inside a coil zone
+                    if (bump_len >= BLADE_BUMP_MIN
+                            and not bump_any_arm
+                            and step > coil_suppress_until):
+                        drift_watch = True
+                        drift_start_step = step
+                        drift_start_center = dark_center if dark_center is not None else ix
+                    in_bump = False
+
+        # Slope nudge
+        if (fwd >= 0.4 and left_arm == 0 and right_arm == 0
+                and not in_dot and not committed and not in_bump):
+            clean_steps += 1
+            if clean_steps % 50 == 0 and dark_center is not None:
+                if orient == 'V':
+                    drift = float(dark_center) - x
+                    slope += drift * 0.002
+                    x += drift * 0.1
+                else:
+                    drift = float(dark_center) - y
+                    slope += drift * 0.002
+                    y += drift * 0.1
+        else:
+            clean_steps = 0
+
+        # === DOT JUNCTION ===
+        if dot_val >= DOT_FILL_THRESHOLD and ch.is_real_dot(binary, ix, iy):
+            if not in_dot:
+                in_dot = True
+                dot_arms_seen = set()
+                events.append({'type': 'dot', 'x': ix, 'y': iy, 'step': step})
+                in_bump = False
+                drift_watch = False
+            came_from = OPPOSITE[direction]
+            for arm_dir, arm_val in [(p1, left_arm), (p2, right_arm)]:
+                if arm_dir == came_from:
+                    continue
+                if arm_val >= 0.4 and arm_dir not in dot_arms_seen:
+                    dot_arms_seen.add(arm_dir)
+                    bdx, bdy = DIR_DX[arm_dir], DIR_DY[arm_dir]
+                    bx = ix + bdx * (DOT_RADIUS + 1)
+                    by = iy + bdy * (DOT_RADIUS + 1)
+                    if 0 <= bx < W and 0 <= by < H:
+                        is_real, probe_dist = probe_path(
+                            binary, bx, by, arm_dir, max_dist=100)
+                        if not is_real:
+                            events.append({
+                                'type': 'branch_discarded',
+                                'dir': arm_dir,
+                                'reason': f'stub/dashed {probe_dist}px',
+                                'step': step,
+                            })
+                            continue
+                        bcx, bcy = find_center(binary, bx, by, ORIENT[arm_dir])
+                        branches.append({
+                            'x': bcx, 'y': bcy, 'dir': arm_dir,
+                            'label': f'{label}->{arm_dir}',
+                        })
+                        events.append({'type': 'branch', 'dir': arm_dir, 'step': step})
+            x += slope; x += dx_s; y += dy_s
+            continue
+        else:
+            in_dot = False
+
+        # Forward commit — but NOT while we're inside a bump or drift watch.
+        # A blade looks like: bump (forward dies) → drift. If we commit
+        # mid-bump, the bump never ends and the blade is missed.
+        if fwd < 0.4 and not in_bump and not drift_watch:
+            fwd_dead_count += 1
+            if fwd_dead_count >= FWD_COMMIT_STEPS and not committed:
+                committed = True
+                drift_positions = [(ix, iy)]
+                max_left = max_right = 0.0
+        else:
+            if not committed:
+                fwd_dead_count = 0
+
+        if committed:
+            max_left = max(max_left, left_arm)
+            max_right = max(max_right, right_arm)
+            drift_positions.append((ix, iy))
+            if circle < 0.05 or not on_wire:
+                dx_drift = (abs(drift_positions[-1][0] - drift_positions[0][0])
+                            if len(drift_positions) >= 5 else 0)
+                hl = max_left >= 0.4
+                hr = max_right >= 0.4
+                if hl and hr:
+                    events.append({'type': 'T_terminate', 'x': ix, 'y': iy, 'step': step})
+                    break
+                if hl or hr:
+                    turn = p1 if max_left >= max_right else p2
+                    tdx, tdy = DIR_DX[turn], DIR_DY[turn]
+                    px0 = ix + tdx * (CIRCLE_RADIUS + 1)
+                    py0 = iy + tdy * (CIRCLE_RADIUS + 1)
+                    is_real, probe_dist = probe_path(binary, px0, py0, turn, max_dist=100)
+                    if not is_real:
+                        events.append({'type': 'stub_end', 'x': ix, 'y': iy, 'step': step})
+                        break
+                    events.append({'type': 'corner', 'x': ix, 'y': iy, 'turn': turn, 'step': step})
+                    # Re-seed using locked_scan in new orientation.
+                    # Walk forward until we find a CLEAN wire cluster (width ~6)
+                    # at a cluster center — not the old wire's body (width 15+).
+                    new_orient = ORIENT[turn]
+                    found = False
+                    for d in range(1, 40):
+                        sx2 = ix + tdx * d
+                        sy2 = iy + tdy * d
+                        if not (0 <= sx2 < W and 0 <= sy2 < H):
+                            continue
+                        loc2 = locked_scan(binary, sx2, sy2, new_orient, wire_radius=15)
+                        if loc2['dark_center'] is None:
+                            continue
+                        # Require a thin wire (4-8 px) — not the merged old wire
+                        if loc2['width'] < 4 or loc2['width'] > 10:
+                            continue
+                        if new_orient == 'V':
+                            nx2 = loc2['dark_center']
+                            ny2 = sy2
+                        else:
+                            nx2 = sx2
+                            ny2 = loc2['dark_center']
+                        # Verify at the snapped position
+                        verify = locked_scan(binary, nx2, ny2, new_orient, wire_radius=7)
+                        if verify['on_wire'] and 4 <= verify['width'] <= 8:
+                            x, y = float(nx2), float(ny2)
+                            direction = turn
+                            orient = ORIENT[direction]
+                            dx_s = DIR_DX[direction]
+                            dy_s = DIR_DY[direction]
+                            committed = False
+                            fwd_dead_count = 0
+                            max_left = max_right = 0.0
+                            slope = 0.0
+                            width_samples = []
+                            in_bump = False
+                            drift_watch = False
+                            all_paths.append([(int(x), int(y))])
+                            found = True
+                            break
+                    if not found:
+                        events.append({'type': 'dead_end', 'x': ix, 'y': iy, 'step': step})
+                        break
+                    x += slope; x += dx_s; y += dy_s
+                    continue
+                elif dx_drift >= 3:
+                    events.append({'type': 'diagonal', 'x': ix, 'y': iy, 'step': step})
+                    break
+                else:
+                    events.append({'type': 'dead_end', 'x': ix, 'y': iy, 'step': step})
+                    break
+
+        x += slope
+        x += dx_s
+        y += dy_s
+
+    return all_paths, events, branches
+
+
+# =============================================================================
+# CB seed template (reused from trace_from_seed)
+# =============================================================================
+
+CB_LABEL_X = 2537
+CB_LABEL_Y = 815
+CB_WIRE_DX = [191, 257, 323]
+CB_TOP_DY = 41
+CB_BOT_DY = 130
+
+CB_SEEDS = {
+    'L1_top': (CB_LABEL_X + 191, CB_LABEL_Y + 41, 'up'),
+    'L1_bot': (CB_LABEL_X + 191, CB_LABEL_Y + 130, 'down'),
+    'L2_top': (CB_LABEL_X + 257, CB_LABEL_Y + 41, 'up'),
+    'L2_bot': (CB_LABEL_X + 257, CB_LABEL_Y + 130, 'down'),
+    'L3_top': (CB_LABEL_X + 323, CB_LABEL_Y + 41, 'up'),
+    'L3_bot': (CB_LABEL_X + 323, CB_LABEL_Y + 130, 'down'),
+}
+
+
+def draw_trace(img, paths, events, branches=None, color=(255, 100, 0)):
+    vis = img.copy()
+    for seg in paths:
+        for j in range(len(seg) - 1):
+            cv2.line(vis, seg[j], seg[j + 1], color, 4)
+    if paths:
+        cv2.drawMarker(vis, paths[0][0], (0, 255, 255), cv2.MARKER_STAR, 20, 3)
+
+    for ev in events:
+        t = ev['type']
+        if 'x' not in ev or 'y' not in ev:
+            continue
+        pos = (ev['x'], ev['y'])
+        if t == 'dot':
+            cv2.circle(vis, pos, DOT_RADIUS, (0, 0, 255), 3)
+        elif t == 'corner':
+            cv2.circle(vis, pos, 10, (0, 165, 255), -1)
+        elif t == 'T_terminate':
+            cv2.drawMarker(vis, pos, (0, 0, 255), cv2.MARKER_DIAMOND, 25, 3)
+        elif t == 'stub_end':
+            cv2.drawMarker(vis, pos, (0, 0, 255), cv2.MARKER_SQUARE, 25, 3)
+        elif t == 'blade':
+            cv2.drawMarker(vis, pos, (255, 0, 255), cv2.MARKER_STAR, 35, 4)
+            cv2.putText(vis, 'BLADE', (pos[0] + 20, pos[1] + 5),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 0, 255), 2)
+        elif t == 'label':
+            cv2.circle(vis, pos, 12, (0, 255, 255), 3)
+            cv2.putText(vis, 'LBL', (pos[0] + 15, pos[1] + 5),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 2)
+        elif t == 'diagonal':
+            cv2.drawMarker(vis, pos, (0, 0, 255), cv2.MARKER_TILTED_CROSS, 25, 3)
+        elif t == 'dead_end':
+            cv2.drawMarker(vis, pos, (0, 0, 255), cv2.MARKER_CROSS, 20, 3)
+
+    if branches:
+        for b in branches:
+            cv2.circle(vis, (b['x'], b['y']), 8, (0, 255, 255), -1)
+    return vis
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--image', default='extraction_results/10_sheet_101_500dpi.png')
+    ap.add_argument('--seed', help='CB seed name')
+    ap.add_argument('--x', type=int)
+    ap.add_argument('--y', type=int)
+    ap.add_argument('--dir', help='up/down/left/right')
+    ap.add_argument('--label', default='trace')
+    ap.add_argument('--output', default='extraction_results/{label}_locked_trace.png')
+    args = ap.parse_args()
+
+    if args.seed:
+        if args.seed not in CB_SEEDS:
+            print(f'Unknown seed {args.seed}. Options: {list(CB_SEEDS.keys())}')
+            return
+        sx, sy, sdir = CB_SEEDS[args.seed]
+        label = args.seed
+    else:
+        sx, sy, sdir = args.x, args.y, args.dir
+        label = args.label
+
+    img = cv2.imread(args.image)
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    _, binary = cv2.threshold(gray, 140, 255, cv2.THRESH_BINARY_INV)
+    ch = Crosshair()
+
+    cx, cy = find_center(binary, sx, sy, ORIENT[sdir])
+    paths, events, branches = trace_slope(binary, cx, cy, sdir, ch, label)
+
+    print(f'=== {label} LOCKED seed=({cx},{cy}) dir={sdir} ===')
+    print(f'Segments: {len(paths)}  Stop: {events[-1]["type"] if events else "max"}')
+    for i, seg in enumerate(paths):
+        print(f'  S{i+1}: {seg[0]} -> {seg[-1]}  ({len(seg)} pts)')
+    print(f'\nEvents ({len(events)}):')
+    for ev in events:
+        print(f'  {ev}')
+    print(f'\nBranches: {len(branches)}')
+
+    vis = draw_trace(img, paths, events, branches)
+    out_path = args.output.format(label=label)
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(out_path, vis)
+
+    finder_path = f'/Users/josephgorenflo/Documents/traceagentmain/extraction_results_500dpi/{label}_locked_trace.png'
+    Path(finder_path).parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(finder_path, vis)
+
+    print(f'\nSaved:\n  {out_path}\n  {finder_path}')
+
+
+if __name__ == '__main__':
+    main()

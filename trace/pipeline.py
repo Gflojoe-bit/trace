@@ -111,9 +111,10 @@ def _parse_red_zone(text_a: str, text_b: str) -> dict:
     return result if result else None
 
 
-def catalog_pdf(pdf_path: str, dpi: int = 200,
+def catalog_pdf(pdf_path: str, dpi: int = 500,
                 output_dir: str = "extraction_results",
-                registry_path: str = "schematic_registry.json") -> dict:
+                registry_path: str = "schematic_registry.json",
+                page: Optional[int] = None) -> dict:
     """
     Catalog a PDF by extracting title block data from each page.
     Uses Google Vision OCR on the RED zone (title block crop).
@@ -145,14 +146,21 @@ def catalog_pdf(pdf_path: str, dpi: int = 200,
 
     # Get page count
     total_pages = renderer.get_page_count(pdf_path)
-    print(f"\nCataloging: {pdf_name} ({total_pages} pages)")
+    if page is not None:
+        if not 1 <= page <= total_pages:
+            raise ValueError(f"--page {page} out of range 1..{total_pages}")
+        pages_to_process = [page]
+        print(f"\nCataloging: {pdf_name} (page {page} of {total_pages})")
+    else:
+        pages_to_process = list(range(1, total_pages + 1))
+        print(f"\nCataloging: {pdf_name} ({total_pages} pages)")
     print(f"Using: Google Vision OCR (title block only)")
     print(f"{'='*50}")
 
     results = []
     success_count = 0
 
-    for page_num in range(1, total_pages + 1):
+    for page_num in pages_to_process:
         # Render RED zone crops (L-shape: box_a + box_b)
         cached = renderer.is_cached(pdf_path, page_num, "red_a")
         title_imgs = renderer.render_title_block(pdf_path, page_num, dpi)
@@ -210,13 +218,14 @@ def catalog_pdf(pdf_path: str, dpi: int = 200,
     }
 
 
-def extract_schematic_text(pdf_path: str, dpi: int = 200,
+def extract_schematic_text(pdf_path: str, dpi: int = 500,
                            output_dir: str = "extraction_results",
                            registry_path: str = "schematic_registry.json",
                            apply_paragraph_filter: bool = False,
                            annotate_output: bool = False,
                            knowledge_path: Optional[str] = None,
-                           section_code: str = "=10") -> dict:
+                           section_code: str = "=10",
+                           page: Optional[int] = None) -> dict:
     """
     Extract ALL text from the schematic area (GREEN zone) of each page.
     Uses Google Vision OCR — returns raw text with positions. No parsing.
@@ -267,7 +276,14 @@ def extract_schematic_text(pdf_path: str, dpi: int = 200,
 
     # Get page count
     total_pages = renderer.get_page_count(pdf_path)
-    print(f"\nExtracting schematic text: {pdf_name} ({total_pages} pages)")
+    if page is not None:
+        if not 1 <= page <= total_pages:
+            raise ValueError(f"--page {page} out of range 1..{total_pages}")
+        pages_to_process = [page]
+        print(f"\nExtracting schematic text: {pdf_name} (page {page} of {total_pages})")
+    else:
+        pages_to_process = list(range(1, total_pages + 1))
+        print(f"\nExtracting schematic text: {pdf_name} ({total_pages} pages)")
     print(f"Using: Google Vision OCR (schematic area)")
     print(f"{'='*50}")
 
@@ -277,7 +293,7 @@ def extract_schematic_text(pdf_path: str, dpi: int = 200,
     total_detections = 0
     total_filtered = 0
 
-    for page_num in range(1, total_pages + 1):
+    for page_num in pages_to_process:
         # Render schematic area crop
         cached = renderer.is_cached(pdf_path, page_num, "schematic")
         schematic_img = renderer.render_schematic_area(pdf_path, page_num, dpi)
@@ -324,9 +340,17 @@ def extract_schematic_text(pdf_path: str, dpi: int = 200,
         total_detections += count
 
         if filtered is not None:
-            # Write CSV of filtered paragraphs
-            # Sheet number comes from the page for now (convention for 10.pdf).
-            sheet = f"{100 + page_num}"
+            # Sheet number comes from the title-block OCR recorded by
+            # catalog_pdf — sheets inside a PDF are not guaranteed to
+            # be in page order, so we must not infer from page_num.
+            catalog = registry.get_catalog(reg, pdf_name, page_num)
+            sheet = (catalog or {}).get("sheet_number")
+            if not sheet:
+                raise RuntimeError(
+                    f"No sheet_number recorded for {pdf_name} page {page_num}. "
+                    f"Run catalog first: "
+                    f"python pipeline.py {pdf_path} --dpi {dpi}"
+                )
             csv_file = (Path(output_dir)
                         / f"{pdf_stem}_sheet_{sheet}_paragraphs.csv")
             _write_filtered_csv(csv_file, section_code, sheet, page_num, filtered)
