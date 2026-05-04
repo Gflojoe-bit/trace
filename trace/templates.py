@@ -556,9 +556,11 @@ def resolve_family_template(family, anchor, binary,
         return int(win.sum()) >= 3
 
     best_ratio = -1.0
+    best_avg_dist = float('inf')
     for variant in family['variants']:
         snapped = {}
         hits = 0
+        total_hit_dist = 0.0
         for pin, (dx, dy, d) in variant['seeds'].items():
             sx, sy = cx + dx, cy + dy
             nx, ny = snap_seed_to_wire(binary, sx, sy, d,
@@ -567,16 +569,25 @@ def resolve_family_template(family, anchor, binary,
             snapped[pin] = (nx, ny, d)
             if _hit(binary, nx, ny):
                 hits += 1
+                total_hit_dist += ((nx - sx) ** 2 + (ny - sy) ** 2) ** 0.5
         n = len(variant['seeds'])
         ratio = hits / n if n else 0.0
-        # Rank by (hit_ratio, hits) lexicographically: variant whose pins
-        # land MORE COMPLETELY on real wires wins, ties broken by raw
-        # count.  This prevents an 8-pin variant from beating a 5-pin
-        # variant on a device that genuinely has only 5 pins, where the
-        # 8-pin scores 6/8=75% on its overlapping pins but the 5-pin
-        # scores 5/5=100%.
-        if (ratio, hits) > (best_ratio, best_hits):
+        avg_dist = (total_hit_dist / hits) if hits > 0 else float('inf')
+        # Rank lexicographically by (hit_ratio, -avg_dist, hits):
+        #   1) Higher hit ratio wins (variant covers more pins).
+        #   2) On ties: smaller average snap distance wins — when two
+        #      variants both hit 100% of their pins, the one whose pins
+        #      were CLOSER to where the variant predicted (4 px instead
+        #      of 23 px) is the one truly calibrated for this device.
+        #      The other is scoring high by accidentally snapping to
+        #      label glyphs or neighbouring devices' wires.
+        #   3) Final tiebreaker: raw hit count (richer variant wins).
+        # Concrete case: sheet 11/8 -CB7 — cb1_with_aux scores 8/8
+        # but avg_dist=23 (snapping to glyphs), while cb1_simple scores
+        # 6/6 with avg_dist=4 (real wires).  cb1_simple wins on dist.
+        if (ratio, -avg_dist, hits) > (best_ratio, -best_avg_dist, best_hits):
             best_ratio = ratio
+            best_avg_dist = avg_dist
             best_hits = hits
             best_variant = variant
             best_seeds = snapped
