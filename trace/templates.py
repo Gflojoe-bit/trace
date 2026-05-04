@@ -57,6 +57,7 @@ CB_TEMPLATE = {
 #   sheet 11/5   -CB10A (8-pin with C1/A1 aux)        → cb1_with_aux
 #   sheet 11/5   -CB10  (8-pin, label 14 px wider)    → cb1_with_aux (snap absorbs)
 #   sheet 10/101 -CB1   (6-pin, no aux contacts)      → cb1_simple
+#   sheet 11/7   -CB1, -CB2 (5-pin: 2 phases + aux)   → cb_2pole_with_aux
 CB_FAMILY = {
     'label_regex': r'^-CB[0-9]+[A-Z]?$',     # -CB1, -CB10, -CB10A, -CB47B...
     'variants': [
@@ -82,6 +83,21 @@ CB_FAMILY = {
                 'L1_bot': (132, 108, 'down'),
                 'L2_bot': (197, 108, 'down'),
                 'L3_bot': (264, 108, 'down'),
+            },
+        },
+        {
+            # 2-pole CB with auxiliary contact (sheet 11/7 -CB1, -CB2).
+            # Two main phases L1/L2 ~131 px apart, plus an aux contact
+            # column ~262 px past L1 (only emerges below the device,
+            # so no C1_top seed).  Pin offsets calibrated from x-axis
+            # vertical-wire probes at y = cy ± (60..200).
+            'name': 'cb_2pole_with_aux',
+            'seeds': {
+                'L1_top': (130,  12, 'up'),
+                'L2_top': (261,  12, 'up'),
+                'L1_bot': (130, 120, 'down'),
+                'L2_bot': (261, 120, 'down'),
+                'C1_bot': (393, 120, 'down'),
             },
         },
     ],
@@ -112,9 +128,11 @@ MSP_FAMILY = {
 }
 
 # DBK family: harmonic suppressor / distribution block.  Three phase
-# inputs at top, six outputs at bottom (each phase splits into a pair).
+# inputs at top, outputs at bottom (geometry varies by variant).
 # Verified on:
-#   sheet 11/1   -DBK1  (9-pin: 3 in + 6 out)         → dbk_9pin
+#   sheet 11/1   -DBK1  (9-pin: 3 in + 6 out, splits) → dbk_9pin
+#   sheet 11/7   -DBK1  (6-pin: 3 in + 3 out, no splits, more vertically
+#                        extended body)               → dbk_6pin_compressed
 DBK_FAMILY = {
     'label_regex': r'^-DBK[0-9]+[A-Z]?$',
     'variants': [
@@ -130,6 +148,23 @@ DBK_FAMILY = {
                 'L2_bot_b': (414, +130, 'down'),
                 'L3_bot_a': (512, +129, 'down'),
                 'L3_bot_b': (579, +131, 'down'),
+            },
+        },
+        {
+            # Sheet 11/7 -DBK1 is taller (label sits at body's vertical
+            # center, wires emerge ~60 px above and ~150 px below) and
+            # has only 3 outputs — no a/b split-pair fan-out.  Phase
+            # spacing is also tighter: ~132 px vs 197 px on 11/1.
+            # Pin offsets calibrated from vertical-wire probes at y =
+            # cy ± 60..200.
+            'name': 'dbk_6pin_compressed',
+            'seeds': {
+                'L1_top': (184,  -50, 'up'),
+                'L2_top': (316,  -50, 'up'),
+                'L3_top': (447,  -50, 'up'),
+                'L1_bot': (184, +120, 'down'),
+                'L2_bot': (316, +120, 'down'),
+                'L3_bot': (447, +120, 'down'),
             },
         },
     ],
@@ -520,6 +555,7 @@ def resolve_family_template(family, anchor, binary,
         win = b[max(0,y-2):y+3, max(0,x-2):x+3] > 0
         return int(win.sum()) >= 3
 
+    best_ratio = -1.0
     for variant in family['variants']:
         snapped = {}
         hits = 0
@@ -531,7 +567,16 @@ def resolve_family_template(family, anchor, binary,
             snapped[pin] = (nx, ny, d)
             if _hit(binary, nx, ny):
                 hits += 1
-        if hits > best_hits:
+        n = len(variant['seeds'])
+        ratio = hits / n if n else 0.0
+        # Rank by (hit_ratio, hits) lexicographically: variant whose pins
+        # land MORE COMPLETELY on real wires wins, ties broken by raw
+        # count.  This prevents an 8-pin variant from beating a 5-pin
+        # variant on a device that genuinely has only 5 pins, where the
+        # 8-pin scores 6/8=75% on its overlapping pins but the 5-pin
+        # scores 5/5=100%.
+        if (ratio, hits) > (best_ratio, best_hits):
+            best_ratio = ratio
             best_hits = hits
             best_variant = variant
             best_seeds = snapped
