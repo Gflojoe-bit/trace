@@ -630,11 +630,12 @@ def main():
         print(f'  {flag} #{i+1} {r["bbox"]} cov={r["coverage"]} '
               f'gap={r["biggest_gap"]}')
 
-    # Per-sheet folder: <outdir>/<stem>/  — uses the input PNG stem directly
-    # so '10_sheet_102' -> '10_sheet_102/' and '11_sheet_3' -> '11_sheet_3/'.
-    # Matches the convention used elsewhere in the repo (golden/, extraction/).
+    # Write directly into --outdir alongside other per-sheet artifacts
+    # (all_templates_trace.png, segments.json, nets.json, …).  Caller is
+    # expected to point --outdir at the per-sheet folder, e.g.
+    # extraction/10_sheet_102/.
     stem = Path(args.image).stem
-    out_dir = Path(args.outdir) / stem
+    out_dir = Path(args.outdir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
     cv2.imwrite(str(out_dir / f'{stem}_scan_residual.png'), residual_clean)
