@@ -50,7 +50,7 @@ SCRATCH_PIPELINE = REPO / 'pipeline_500dpi'
 
 PIPELINE_PY = REPO / 'pipeline.py'
 TRACE_DRIVER = REPO / 'trace' / 'map_all_templates.py'
-RECT_DRIVER = REPO / 'detect_components.py'
+RECT_DRIVER = REPO / 'detect_rectangles_scan.py'
 
 
 def load_manifest() -> dict:
@@ -80,6 +80,10 @@ def regenerate(sheet_id: str, pdf: str, page: int, skip_pipeline: bool) -> Path 
     img_name = f'{sheet_id}.png'
     csv_path = SCRATCH_PIPELINE / csv_name
     img_path = SCRATCH_PIPELINE / img_name
+    # detect_rectangles_scan.py needs the per-page schematic JSON for OCR
+    # detection geometry. Pipeline writes it as <pdf-stem>_page_<N>_schematic.json.
+    pdf_stem = Path(pdf).stem
+    page_json_path = SCRATCH_PIPELINE / f'{pdf_stem}_page_{page}_schematic.json'
 
     if not skip_pipeline:
         rc = run([
@@ -107,11 +111,16 @@ def regenerate(sheet_id: str, pdf: str, page: int, skip_pipeline: bool) -> Path 
     if rc != 0:
         return None
 
+    if not page_json_path.exists():
+        print(f'    expected page-json missing: {page_json_path}')
+        return None
+
     rc = run([
         sys.executable, str(RECT_DRIVER),
-        '--image', str(img_path),
-        '--csv',   str(csv_path),
-        '--outdir', str(outdir),
+        '--image',         str(img_path),
+        '--segments-json', str(outdir / 'segments.json'),
+        '--page-json',     str(page_json_path),
+        '--outdir',        str(outdir),
     ], cwd=REPO)
     if rc != 0:
         return None
@@ -124,13 +133,16 @@ def actual_counts(outdir: Path, sheet_id: str, csv_path: Path) -> dict:
     nets = json.loads((outdir / 'nets.json').read_text())
     rects = json.loads((outdir / f'{sheet_id}_rectangles.json').read_text())
     n_para = sum(1 for _ in open(csv_path)) - 1
+    # detect_rectangles_scan.py marks borderline detections with accepted=False;
+    # only count accepted rectangles to keep the baseline meaningful.
+    accepted = sum(1 for r in rects['rectangles'] if r.get('accepted', True))
     return {
         'paragraphs': n_para,
         'segments':   len(seg['segments']),
         'nets':       nets['n_nets'],
         'buses':      nets['n_buses'],
         'dots':       nets['n_dots'],
-        'rectangles': len(rects['rectangles']),
+        'rectangles': accepted,
     }
 
 
