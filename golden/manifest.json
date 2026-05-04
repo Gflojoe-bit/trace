@@ -7,7 +7,7 @@
   "10_sheet_102": {
     "pdf": "schematics/electrical/10.pdf",
     "page": 2,
-    "note": "densest sheet (18 buses, 41 dots)"
+    "note": "densest sheet (18 buses, 49 dots)"
   },
   "10_sheet_103": {
     "pdf": "schematics/electrical/10.pdf",
@@ -23,6 +23,11 @@
     "pdf": "schematics/electrical/11.pdf",
     "page": 2,
     "note": "dense, multiple MSP"
+  },
+  "11_sheet_3": {
+    "pdf": "schematics/electrical/11.pdf",
+    "page": 3,
+    "note": "CONTROLAB phase monitor + SS1 selector switch (Rule K + scan detector regression case)"
   },
   "11_sheet_4": {
     "pdf": "schematics/electrical/11.pdf",
