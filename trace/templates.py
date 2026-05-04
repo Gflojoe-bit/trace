@@ -105,7 +105,9 @@ CB_FAMILY = {
 
 # MSP family: 3-phase motor protector with auxiliary contact stack.
 # Verified on:
-#   sheet 11/1   -MSP11  (10-pin: 3 main + 4 aux)     → msp_10pin
+#   sheet 11/1   -MSP11  (10-pin: 3 main + 4 aux)        → msp_10pin
+#   sheet 11/8   -MSP14, -MSP15 (same geometry)          → msp_10pin
+#   sheet 11/8   -MSP14A (label 44 px wider, cx shifted) → msp_10pin_wide_label
 MSP_FAMILY = {
     'label_regex': r'^-MSP[0-9]+[A-Z]?$',
     'variants': [
@@ -122,6 +124,29 @@ MSP_FAMILY = {
                 'L1_bot': (298, 327, 'down'),
                 'L2_bot': (365, 328, 'down'),
                 'L3_bot': (431, 327, 'down'),
+            },
+        },
+        {
+            # MSP14A on sheet 11/8 has the same physical device body as
+            # MSP11/MSP14/MSP15 but a 44 px wider label bbox (the trailing
+            # "A" character).  This shifts label cx ~22 px right of the
+            # body's true center, putting all pin offsets ~27 px greater
+            # than msp_10pin's calibration.  Pins themselves are at the
+            # exact same intra-device spacing — only the label-relative
+            # offset differs.  Pin offsets calibrated from vertical-wire
+            # probes around MSP14A (cx=1706, cy=1637).
+            'name': 'msp_10pin_wide_label',
+            'seeds': {
+                'L1_top': (325,  44, 'up'),
+                'L2_top': (390,  42, 'up'),
+                'L3_top': (456,  43, 'up'),
+                'A1_top': (588,  43, 'up'),
+                'A2_top': (718,  44, 'up'),
+                'A1_mid': (588, 156, 'down'),
+                'A2_mid': (718, 154, 'down'),
+                'L1_bot': (325, 327, 'down'),
+                'L2_bot': (390, 328, 'down'),
+                'L3_bot': (456, 327, 'down'),
             },
         },
     ],
