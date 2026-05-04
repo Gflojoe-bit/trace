@@ -75,10 +75,6 @@ MIN_DIM         = 85  # smallest rectangle side
 SIDE_BAND       = 8   # perp tolerance for binding a line to a side
 MAX_INTRA_GAP   = 600 # in-bbox gap-fill: merge two same-edge fragments inside
                       # a candidate rectangle if the end-to-start gap <= this
-NODE_TOL        = 12  # how close a perpendicular-line endpoint must be to the
-                      # blocker line's endpoint to count as a connection.
-                      # Used to distinguish a real divider (V terminates on
-                      # H-lines at both ends) from a wire (one end runs free).
 SIDE_COVERAGE   = None  # TBD — set after seeing first runs
 
 
@@ -300,84 +296,31 @@ def scan_lines(residual, glyph_boxes):
 
 # ---------------- global line merge (gap-fill in line list) ----------------
 
-def _h_at(h_lines, vx, vy):
-    """Is there an H-line whose y is within NODE_TOL of vy AND whose x range
-    contains vx (with SIDE_BAND tolerance)? Used to test whether a V-line's
-    endpoint terminates on an H-line."""
-    for (hx0, hx1, hy) in h_lines:
-        if abs(hy - vy) > NODE_TOL:
-            continue
-        if hx0 - SIDE_BAND <= vx <= hx1 + SIDE_BAND:
-            return True
-    return False
-
-
-def _v_at(v_lines, hx, hy):
-    """Mirror: is there a V-line whose x is within NODE_TOL of hx AND whose y
-    range contains hy (with SIDE_BAND tolerance)?"""
-    for (vx, vy0, vy1) in v_lines:
-        if abs(vx - hx) > NODE_TOL:
-            continue
-        if vy0 - SIDE_BAND <= hy <= vy1 + SIDE_BAND:
-            return True
-    return False
-
-
-def _v_blocks_h_gap(v_lines, h_lines, y, gap_lo, gap_hi):
-    """A V-line blocks an H-merge ONLY IF it's a real divider — meaning both
-    of its endpoints terminate on H-lines. A V-line with one (or zero) end
-    running free is a wire (or wire stub) and shouldn't block.
-
-    The candidate V must:
-      - sit in the gap (x within (gap_lo, gap_hi) ± SIDE_BAND)
-      - cross the merge y (vy0 ± SIDE_BAND <= y <= vy1 + SIDE_BAND)
-      - have an H-line at BOTH endpoints (vy0 and vy1) at x = vx
-    """
+def _v_blocks_h_gap(v_lines, y, gap_lo, gap_hi):
+    """Original: any V whose span includes y AND x in (gap_lo, gap_hi) blocks.
+    Includes ±SIDE_BAND tolerance on both axes."""
     lo = gap_lo - SIDE_BAND
     hi = gap_hi + SIDE_BAND
     for (vx, vy0, vy1) in v_lines:
-        if not (lo <= vx <= hi):
-            continue
-        if not (vy0 - SIDE_BAND <= y <= vy1 + SIDE_BAND):
-            continue
-        # both endpoints must be on an H-line for this to be a divider
-        if _h_at(h_lines, vx, vy0) and _h_at(h_lines, vx, vy1):
+        if lo <= vx <= hi and vy0 - SIDE_BAND <= y <= vy1 + SIDE_BAND:
             return True
     return False
 
 
-def _h_blocks_v_gap(h_lines, v_lines, x, gap_lo, gap_hi):
-    """Mirror of the V-blocker for V-merges. Currently V-merge does NOT call
-    this (per earlier decision — see merge_lines_globally), but kept for
-    symmetry in case we re-enable it later."""
+def _h_blocks_v_gap(h_lines, x, gap_lo, gap_hi):
     lo = gap_lo - SIDE_BAND
     hi = gap_hi + SIDE_BAND
     for (hx0, hx1, hy) in h_lines:
-        if not (lo <= hy <= hi):
-            continue
-        if not (hx0 - SIDE_BAND <= x <= hx1 + SIDE_BAND):
-            continue
-        if _v_at(v_lines, hx0, hy) and _v_at(v_lines, hx1, hy):
+        if lo <= hy <= hi and hx0 - SIDE_BAND <= x <= hx1 + SIDE_BAND:
             return True
     return False
 
 
 def merge_lines_globally(h_lines, v_lines,
-                         perp_tol=SIDE_BAND, max_gap=MAX_INTRA_GAP,
-                         h_blockers=None, v_blockers=None):
+                         perp_tol=SIDE_BAND, max_gap=MAX_INTRA_GAP):
     """Fuse same-axis line segments when they're close enough perpendicularly
     AND the along-axis end-to-start gap is <= max_gap AND no perpendicular
-    line in the *blocker set* crosses that gap.
-
-    If h_blockers / v_blockers is None, all lines act as blockers (default
-    behaviour — used in pass 1 of the two-pass enumeration). Pass 2 supplies
-    a filtered blocker set containing only V-lines that participate as a
-    rect side in pass 1's candidates (i.e. real walls, not loose wires).
-    """
-    if h_blockers is None:
-        h_blockers = h_lines
-    if v_blockers is None:
-        v_blockers = v_lines
+    line crosses that gap (V-blocker / H-blocker rule)."""
     out_h = []
     h_sorted = sorted(h_lines, key=lambda l: (l[2], l[0]))
     used = [False] * len(h_sorted)
@@ -407,8 +350,7 @@ def merge_lines_globally(h_lines, v_lines,
                     gap_lo = gap_hi = 0
                 if gap > max_gap:
                     continue
-                if gap > 0 and _v_blocks_h_gap(v_blockers, h_sorted, cur_y,
-                                               gap_lo, gap_hi):
+                if gap > 0 and _v_blocks_h_gap(v_lines, cur_y, gap_lo, gap_hi):
                     continue
                 cur_x0 = min(cur_x0, jx0, jx1)
                 cur_x1 = max(cur_x1, jx0, jx1)
@@ -461,41 +403,6 @@ def merge_lines_globally(h_lines, v_lines,
                 changed = True
         out_v.append((int(cur_x), int(cur_y0), int(cur_y1)))
     return out_h, out_v
-
-
-# ---------------- two-pass wall marking ----------------
-
-def mark_wall_lines(rects, h_lines, v_lines, perp_tol=SIDE_BAND,
-                    end_tol=SNAP):
-    """Identify which H-lines and V-lines act as edges of any rectangle in
-    `rects`. Used by the two-pass enumeration: pass 2 only blocks merges on
-    V/H lines that are real walls.
-
-    A V is a wall if its x matches a rect's x_left or x_right (within
-    perp_tol) AND its y span covers y_top..y_bot (within end_tol slack at
-    each end). Mirror for H.
-
-    Returns (h_walls, v_walls) — lists of line tuples (subsets of inputs).
-    """
-    h_walls = []
-    v_walls = []
-    for r in rects:
-        if not r.get('accepted', True):
-            continue
-        x0, y0, x1, y1 = r['bbox']
-        for v in v_lines:
-            vx, vy0, vy1 = v
-            if (abs(vx - x0) <= perp_tol or abs(vx - x1) <= perp_tol):
-                if vy0 - end_tol <= y0 and vy1 + end_tol >= y1:
-                    if v not in v_walls:
-                        v_walls.append(v)
-        for h in h_lines:
-            hx0, hx1, hy = h
-            if (abs(hy - y0) <= perp_tol or abs(hy - y1) <= perp_tol):
-                if hx0 - end_tol <= x0 and hx1 + end_tol >= x1:
-                    if h not in h_walls:
-                        h_walls.append(h)
-    return h_walls, v_walls
 
 
 # ---------------- side coverage on merged lines ----------------
@@ -711,22 +618,9 @@ def main():
     h_lines_raw, v_lines_raw = scan_lines(residual_clean, glyph_boxes)
     print(f'Raw CC lines: {len(h_lines_raw)} H, {len(v_lines_raw)} V')
 
-    # Two-pass enumeration:
-    # Pass 1: loose merge (no blockers) → enumerate candidates → mark which
-    #         V-lines actually act as a rect wall.
-    # Pass 2: tight merge (only marked walls block) → final enumeration.
-    h_loose, v_loose = merge_lines_globally(h_lines_raw, v_lines_raw,
-                                             h_blockers=[], v_blockers=[])
-    print(f'Pass 1 loose merge: {len(h_loose)} H, {len(v_loose)} V')
-    rects_loose = enumerate_rectangles(h_loose, v_loose)
-    h_walls, v_walls = mark_wall_lines(rects_loose, h_loose, v_loose)
-    print(f'Pass 1 candidates: {len(rects_loose)}; '
-          f'walls marked: {len(h_walls)} H, {len(v_walls)} V')
-
-    h_lines, v_lines = merge_lines_globally(h_lines_raw, v_lines_raw,
-                                             h_blockers=h_walls,
-                                             v_blockers=v_walls)
-    print(f'Pass 2 tight merge: {len(h_lines)} H, {len(v_lines)} V')
+    h_lines, v_lines = merge_lines_globally(h_lines_raw, v_lines_raw)
+    print(f'After global gap merge ({MAX_INTRA_GAP} px): '
+          f'{len(h_lines)} H, {len(v_lines)} V')
 
     rects = enumerate_rectangles(h_lines, v_lines)
     accepted_count = sum(1 for r in rects if r['accepted'])
@@ -736,12 +630,11 @@ def main():
         print(f'  {flag} #{i+1} {r["bbox"]} cov={r["coverage"]} '
               f'gap={r["biggest_gap"]}')
 
-    # Per-sheet folder: <outdir>/sheet<N>/  (derived from the trailing digits
-    # of the input PNG stem — '10_sheet_102' -> 'sheet102').
+    # Per-sheet folder: <outdir>/<stem>/  — uses the input PNG stem directly
+    # so '10_sheet_102' -> '10_sheet_102/' and '11_sheet_3' -> '11_sheet_3/'.
+    # Matches the convention used elsewhere in the repo (golden/, extraction/).
     stem = Path(args.image).stem
-    digits = ''.join(c for c in stem if c.isdigit())
-    sheet_short = f'sheet{digits[-3:] if len(digits) >= 3 else digits}'
-    out_dir = Path(args.outdir) / sheet_short
+    out_dir = Path(args.outdir) / stem
     out_dir.mkdir(parents=True, exist_ok=True)
 
     cv2.imwrite(str(out_dir / f'{stem}_scan_residual.png'), residual_clean)
