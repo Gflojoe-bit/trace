@@ -86,10 +86,17 @@ def regenerate(sheet_id: str, pdf: str, page: int, skip_pipeline: bool) -> Path 
     page_json_path = SCRATCH_PIPELINE / f'{pdf_stem}_page_{page}_schematic.json'
 
     if not skip_pipeline:
+        # Use --all (catalog + schematic) so check_golden is self-bootstrapping:
+        # the catalog step writes sheet_number into the registry, which the
+        # schematic step then looks up. Without --all, a fresh worktree (with
+        # the committed registry but no per-page catalog data for the target
+        # sheets) errors with "No sheet_number recorded for <pdf> page <N>".
+        # Catalog adds ~2 OCR calls per page (~$0.005 extra), well worth the
+        # robustness.
         rc = run([
             sys.executable, str(PIPELINE_PY),
             str(REPO / pdf),
-            '--schematic', '--filter',
+            '--all', '--filter',
             '--page', str(page),
             '--dpi', '500',
             '--output', str(SCRATCH_PIPELINE),
