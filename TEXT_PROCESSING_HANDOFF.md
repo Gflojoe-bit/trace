@@ -31,13 +31,21 @@ scripts/check_text.sh 11_sheet_4         # one sheet
 ```
 
 The wrapper:
-- Runs the **full** pipeline (re-OCR + re-filter for every sheet). This is required —
-  `--skip-pipeline` is explicitly blocked because it would reuse cached CSVs from a
-  previous filter version and report "no change."
+- Runs the **full** pipeline with `--all` (catalog + schematic + filter) for every
+  sheet. `--skip-pipeline` is explicitly blocked because it would reuse cached CSVs
+  from a previous filter version and report "no change."
+- Reads PDFs from the main repo's hydrated copy via `MAIN_REPO/<pdf>`, so this
+  worktree's LFS state doesn't matter — works even if `schematics/electrical/*.pdf`
+  here are unhydrated 131-byte LFS stubs.
 - Forwards all other args to `scripts/check_golden.py`.
-- Cost: ~$0.05 per run, ~3-5 minutes wall time.
+- Cost: ~$0.06 per run (8 sheets × 3 OCR calls — RED-zone box_a + box_b + GREEN-zone
+  schematic). Wall time: ~3-5 minutes.
 
 Output is per-sheet PASS/FAIL with a final summary, same as `check_golden.py`.
+
+**No first-time setup is needed.** No `git lfs pull` required, no manual catalog
+bootstrap — `check_text.sh` handles both automatically by pointing at the main
+repo's hydrated PDFs and running catalog before schematic.
 
 ---
 
