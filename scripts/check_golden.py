@@ -93,9 +93,16 @@ def regenerate(sheet_id: str, pdf: str, page: int, skip_pipeline: bool) -> Path 
         # sheets) errors with "No sheet_number recorded for <pdf> page <N>".
         # Catalog adds ~2 OCR calls per page (~$0.005 extra), well worth the
         # robustness.
+        #
+        # PDFs are LFS-tracked. In any non-main worktree they exist as
+        # 131-byte pointer stubs unless `git lfs pull` was run there. Use
+        # MAIN_REPO/<pdf> so we always read from the canonical hydrated
+        # copy in the main repo — eliminates per-worktree LFS dependency.
+        # `trace_knowledge.json` is NOT LFS-tracked, so REPO/ resolution
+        # is fine for it.
         rc = run([
             sys.executable, str(PIPELINE_PY),
-            str(REPO / pdf),
+            str(MAIN_REPO / pdf),
             '--all', '--filter',
             '--page', str(page),
             '--dpi', '500',
