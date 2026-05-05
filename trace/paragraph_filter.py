@@ -64,6 +64,22 @@ Split rules applied in order:
     an all-digit row); Rule K runs first since it covers letter-prefix
     pin rows that Rule F can't.
 
+  Rule O  SPLIT_CONT_CABINET_MODIFIER
+    Google Vision sometimes glues a 2-line stacked label into one
+    paragraph: a contactor device label on top of its cabinet/section
+    modifier ('-CONT10' over '+E13' becomes one paragraph
+    '-CONT10+E13' with bbox height ~87 px = 2x normal line height).
+
+    When a paragraph's text matches '^-CONT\\d+\\+E\\d+$' AND its
+    height exceeds 60 px (the 2-line glue signature), split into two
+    paragraphs at the bbox y-midpoint:
+      - top half (low y) gets the device label '-CONTNN'
+      - bottom half (high y) gets the cabinet modifier '+ENN'
+
+    Only matches the CONT family for now since that's the only
+    documented case (sheet 11/8: -CONT10/22/24+E13).  Generalize to
+    other device families on demand — see OCR_CONT_LABEL_GLUE.md.
+
   Rule J  SPLIT_GLUED_XREF_DASH
     Single-token paragraphs matching '/NN.N-<rest>' where Google Vision
     read whitespace between a slash cross-ref and an adjacent wire
@@ -468,6 +484,14 @@ def split_decimal_tail(para: Dict, detections: List[Dict],
 SHEET_REF_TAIL_RE = re.compile(r"^\d+\.\d+$")
 SLASH_CROSSREF_TOKEN_RE = re.compile(r"^/\d+\.\d+$")
 
+# Rule O: 2-line stacked label glue (-CONT10 over +E13 -> -CONT10+E13).
+# Pattern requires the literal CONT prefix and +E suffix.  The bbox
+# height check guarantees this is a 2-line glue (>60 px) rather than
+# a single-line token that just happens to contain '+E'.
+CONT_CABINET_GLUE_RE = re.compile(r"^(-CONT\d+)(\+E\d+)$")
+CONT_2LINE_HEIGHT_PX = 60
+
+
 # Rule J: single glued token of shape '/NN.N-<anything>'.
 # Captures the slash cross-ref prefix and the trailing content (the
 # dash itself is dropped — it's OCR noise inserted where whitespace
@@ -606,6 +630,60 @@ def split_wirelabel_crossref(para: Dict, detections: List[Dict]
     # paragraph bbox.  Both glyph shapes are handled cleanly there:
     # '/' as its own glyph, or '/101.5' as one glyph.
     return [head_words, tail_words], None
+
+
+def split_cont_cabinet_modifier(para: Dict, detections: List[Dict]
+                                ) -> Tuple[Optional[List[List[str]]],
+                                           Optional[List[List[Dict]]]]:
+    """Rule O: split a 2-line stacked label that Google Vision merged
+    into one paragraph.
+
+    Target shape:
+      text_nospace matches '^-CONT\\d+\\+E\\d+$' AND bbox height > 60.
+
+    The original is one OCR token covering two stacked lines.  Since
+    we don't have separate glyph data for the two halves, the
+    sub-bboxes are derived by splitting the parent bbox at the
+    y-midpoint:
+      head (top line, low y)    : '-CONTNN', y = parent.y, height = h/2
+      tail (bottom line, high y): '+ENN',    y = parent.y + h/2, height = h/2
+
+    Returns (groups, per_group_glyphs) or (None, None).  The
+    per_group_glyphs list contains synthetic glyph dicts so the
+    standard sub-paragraph builder treats them as tight bboxes.
+    """
+    text = para.get("text_nospace") or ""
+    if text.startswith("*"):
+        text = text[1:]
+    m = CONT_CABINET_GLUE_RE.match(text)
+    if not m:
+        return None, None
+    if para.get("height", 0) <= CONT_2LINE_HEIGHT_PX:
+        return None, None
+
+    head_text = m.group(1)
+    tail_text = m.group(2)
+    half_h = para["height"] // 2
+    px = para["x"]
+    py = para["y"]
+    pw = para["width"]
+
+    head_glyph = {
+        "text": head_text,
+        "x": px,
+        "y": py,
+        "width": pw,
+        "height": half_h,
+    }
+    tail_glyph = {
+        "text": tail_text,
+        "x": px,
+        "y": py + half_h,
+        "width": pw,
+        "height": para["height"] - half_h,
+    }
+
+    return [[head_text], [tail_text]], [[head_glyph], [tail_glyph]]
 
 
 def split_glued_crossref_dash(para: Dict, detections: List[Dict]
@@ -1128,6 +1206,11 @@ def _try_all_rules(p: Dict, detections: List[Dict], sections: Set[str],
     j_groups, j_glyphs = split_glued_crossref_dash(p, detections)
     if j_groups is not None:
         return j_groups, "J", j_glyphs
+
+    # Rule O — 2-line stacked CONT-cabinet label glue
+    o_groups, o_glyphs = split_cont_cabinet_modifier(p, detections)
+    if o_groups is not None:
+        return o_groups, "O", o_glyphs
 
     # Rule K — pin-row glue: every word is an individual label/xref
     k_groups, k_glyphs = split_pin_row(p, detections)
