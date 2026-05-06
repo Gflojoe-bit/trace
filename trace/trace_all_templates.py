@@ -9,6 +9,7 @@ ground wire — that's expected and what we want to see.
 import cv2
 import argparse
 import json
+import re
 from pathlib import Path
 
 from crosshair_tracer import Crosshair, find_center, ORIENT, DOT_RADIUS
@@ -22,7 +23,7 @@ from templates import (
     resolve_pe_wire_label_template,
     find_shared_row_ys, _collect_terminal_like_anchors,
     find_dense_label_zones,
-    CB_TEMPLATE, CB_FAMILY, MSP_FAMILY, DBK_FAMILY, MOV_FAMILY,
+    CB_TEMPLATE, CB_FAMILY, MSP_FAMILY, DBK_FAMILY, MOV_FAMILY, CONT_FAMILY,
     PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
     PE_TEMPLATE, PE_BUSBAR_TEMPLATE, CT_TEMPLATE, PE_WIRE_LABEL_TEMPLATE,
     _xref_seed_id, _terminal_seed_id, _pe_seed_id, _ct_seed_id,
@@ -278,6 +279,23 @@ def main():
                 binary, ch, sx, sy, sdir, f'{mov_id}_{name}',
                 mute_zones=mute_zones))
 
+    # === CONT trace (family resolver) ===
+    cont_results = []
+    for cont_anchor in find_anchors_by_regex(anchors, CONT_FAMILY['label_regex']):
+        # OCR sometimes glues the +E13 modifier into the device label.
+        # Sanitize for the seed-id prefix: strip leading '-' and any
+        # trailing '+E<digits>' so 'CONT10+E13' becomes 'CONT10'.
+        cont_id = re.sub(r'\+E[0-9]+$', '', cont_anchor['text'].lstrip('-'))
+        tpl = resolve_family_template(CONT_FAMILY, cont_anchor, binary)
+        if tpl['variant'] is None:
+            print(f"  [CONT] {cont_anchor['text']} @ ({cont_anchor['cx']},{cont_anchor['cy']}): "
+                  f"no variant matched ({tpl['hit_count']}/{tpl['pin_count']} pins on wire) — skipping seeds")
+            continue
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            cont_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{cont_id}_{name}',
+                mute_zones=mute_zones))
+
     # === PB trace ===
     pb_results = []
     for pb_anchor in find_anchors_by_prefix(anchors, PB_TEMPLATE['label_prefix']):
@@ -385,6 +403,7 @@ def main():
     print_summary('MSP template', msp_results)
     print_summary('DBK template', dbk_results)
     print_summary('MOV template', mov_results)
+    print_summary('CONT template', cont_results)
     print_summary('PB template', pb_results)
     print_summary('XREF template', xref_results)
     print_summary('TERM template', term_results)
@@ -423,6 +442,14 @@ def main():
         draw_result(vis, r, color, thickness)
     for r in mov_results:
         # label is "MOV1_L1_top" or "MOV1_PE_bot"
+        parts = r['label'].split('_')
+        wire = parts[1] if len(parts) > 1 else 'L1'
+        side = parts[2] if len(parts) > 2 else 'top'
+        color = CB_COLORS.get(wire, (180, 180, 220))
+        thickness = 4 if side == 'top' else 2
+        draw_result(vis, r, color, thickness)
+    for r in cont_results:
+        # label is "CONT10_L1_top" or similar
         parts = r['label'].split('_')
         wire = parts[1] if len(parts) > 1 else 'L1'
         side = parts[2] if len(parts) > 2 else 'top'
@@ -468,6 +495,7 @@ def main():
         for r in msp_results:     segments.append(result_to_segment(r, 'MSP'))
         for r in dbk_results:     segments.append(result_to_segment(r, 'DBK'))
         for r in mov_results:     segments.append(result_to_segment(r, 'MOV'))
+        for r in cont_results:    segments.append(result_to_segment(r, 'CONT'))
         for r in pb_results:      segments.append(result_to_segment(r, 'PB'))
         for r in xref_results:    segments.append(result_to_segment(r, 'XREF'))
         for r in term_results:    segments.append(result_to_segment(r, 'TERM'))
