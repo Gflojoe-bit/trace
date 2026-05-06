@@ -64,21 +64,25 @@ Split rules applied in order:
     an all-digit row); Rule K runs first since it covers letter-prefix
     pin rows that Rule F can't.
 
-  Rule O  SPLIT_CONT_CABINET_MODIFIER
+  Rule O  SPLIT_DEVICE_CABINET_MODIFIER
     Google Vision sometimes glues a 2-line stacked label into one
-    paragraph: a contactor device label on top of its cabinet/section
-    modifier ('-CONT10' over '+E13' becomes one paragraph
-    '-CONT10+E13' with bbox height ~87 px = 2x normal line height).
+    paragraph: a device label on top of its cabinet/section modifier
+    ('-CONT10' over '+E13' becomes one paragraph '-CONT10+E13' with
+    bbox height ~87 px = 2x normal line height).
 
-    When a paragraph's text matches '^-CONT\\d+\\+E\\d+$' AND its
-    height exceeds 60 px (the 2-line glue signature), split into two
-    paragraphs at the bbox y-midpoint:
-      - top half (low y) gets the device label '-CONTNN'
-      - bottom half (high y) gets the cabinet modifier '+ENN'
+    When a paragraph's text matches '^-[A-Z]+\\d+[A-Z]?\\+[A-Z]\\d+$'
+    AND its height exceeds 60 px (the 2-line glue signature), split
+    into two paragraphs at the bbox y-midpoint:
+      - top half (low y) gets the device label '-XXNN' / '-XXNNA'
+      - bottom half (high y) gets the cabinet modifier '+XNN'
 
-    Only matches the CONT family for now since that's the only
-    documented case (sheet 11/8: -CONT10/22/24+E13).  Generalize to
-    other device families on demand — see OCR_CONT_LABEL_GLUE.md.
+    Family-agnostic: catches CONT, DBK, S, MSP, CB, CT, etc.
+    Documented cases:
+      sheet 11/8 : -CONT10/22/24 + E13   (original Rule O target)
+      sheet 11/10: -DBK1, -DBK3, -S10 + E20 (generalize follow-up)
+
+    See OCR_CONT_LABEL_GLUE.md and OCR_DEVICE_CABINET_GLUE_GENERALIZE.md
+    for context.
 
   Rule J  SPLIT_GLUED_XREF_DASH
     Single-token paragraphs matching '/NN.N-<rest>' where Google Vision
@@ -497,12 +501,18 @@ def split_decimal_tail(para: Dict, detections: List[Dict],
 SHEET_REF_TAIL_RE = re.compile(r"^\d+\.\d+$")
 SLASH_CROSSREF_TOKEN_RE = re.compile(r"^/\d+\.\d+$")
 
-# Rule O: 2-line stacked label glue (-CONT10 over +E13 -> -CONT10+E13).
-# Pattern requires the literal CONT prefix and +E suffix.  The bbox
-# height check guarantees this is a 2-line glue (>60 px) rather than
-# a single-line token that just happens to contain '+E'.
-CONT_CABINET_GLUE_RE = re.compile(r"^(-CONT\d+)(\+E\d+)$")
-CONT_2LINE_HEIGHT_PX = 60
+# Rule O: 2-line stacked label glue (e.g. '-CONT10' over '+E13'
+# becomes '-CONT10+E13' as one paragraph).  Family-agnostic — catches
+# CONT, DBK, S, MSP, CB, CT, etc.  The family-prefix portion accepts
+# mixed case ('-DBk1' is a known OCR variant of '-DBK1') but the
+# cabinet modifier stays uppercase since '+E13' is the glossary
+# canonical form.  The bbox height guard (>60 px) ensures this is a
+# 2-line glue rather than a single-line token that happens to contain
+# the same shape.
+DEVICE_CABINET_GLUE_RE = re.compile(
+    r"^(-[A-Za-z]+\d+[A-Za-z]?)(\+[A-Z]\d+)$"
+)
+DEVICE_2LINE_HEIGHT_PX = 60
 
 
 # Rule J: single glued token of shape '/NN.N-<anything>'.
@@ -645,14 +655,17 @@ def split_wirelabel_crossref(para: Dict, detections: List[Dict]
     return [head_words, tail_words], None
 
 
-def split_cont_cabinet_modifier(para: Dict, detections: List[Dict]
-                                ) -> Tuple[Optional[List[List[str]]],
-                                           Optional[List[List[Dict]]]]:
-    """Rule O: split a 2-line stacked label that Google Vision merged
-    into one paragraph.
+def split_device_cabinet_modifier(para: Dict, detections: List[Dict]
+                                  ) -> Tuple[Optional[List[List[str]]],
+                                             Optional[List[List[Dict]]]]:
+    """Rule O: split a 2-line stacked device-cabinet label that Google
+    Vision merged into one paragraph.
 
     Target shape:
-      text_nospace matches '^-CONT\\d+\\+E\\d+$' AND bbox height > 60.
+      text_nospace matches DEVICE_CABINET_GLUE_RE AND bbox height > 60.
+
+    Family-agnostic regex catches CONT, DBK, S, MSP, CB, CT, etc.
+    Family prefix accepts mixed case ('-DBk1' OCR variant of '-DBK1').
 
     The original is one OCR token covering two stacked lines.  Since
     we don't have separate glyph data for the two halves, the
@@ -668,10 +681,10 @@ def split_cont_cabinet_modifier(para: Dict, detections: List[Dict]
     text = para.get("text_nospace") or ""
     if text.startswith("*"):
         text = text[1:]
-    m = CONT_CABINET_GLUE_RE.match(text)
+    m = DEVICE_CABINET_GLUE_RE.match(text)
     if not m:
         return None, None
-    if para.get("height", 0) <= CONT_2LINE_HEIGHT_PX:
+    if para.get("height", 0) <= DEVICE_2LINE_HEIGHT_PX:
         return None, None
 
     head_text = m.group(1)
@@ -1276,8 +1289,8 @@ def _try_all_rules(p: Dict, detections: List[Dict], sections: Set[str],
     if j_groups is not None:
         return j_groups, "J", j_glyphs
 
-    # Rule O — 2-line stacked CONT-cabinet label glue
-    o_groups, o_glyphs = split_cont_cabinet_modifier(p, detections)
+    # Rule O — 2-line stacked device-cabinet label glue (any family)
+    o_groups, o_glyphs = split_device_cabinet_modifier(p, detections)
     if o_groups is not None:
         return o_groups, "O", o_glyphs
 
