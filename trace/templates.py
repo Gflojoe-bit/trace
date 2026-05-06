@@ -57,6 +57,7 @@ CB_TEMPLATE = {
 #   sheet 11/5   -CB10A (8-pin with C1/A1 aux)        → cb1_with_aux
 #   sheet 11/5   -CB10  (8-pin, label 14 px wider)    → cb1_with_aux (snap absorbs)
 #   sheet 10/101 -CB1   (6-pin, no aux contacts)      → cb1_simple
+#   sheet 11/7   -CB1, -CB2 (5-pin: 2 phases + aux)   → cb_2pole_with_aux
 CB_FAMILY = {
     'label_regex': r'^-CB[0-9]+[A-Z]?$',     # -CB1, -CB10, -CB10A, -CB47B...
     'variants': [
@@ -84,12 +85,29 @@ CB_FAMILY = {
                 'L3_bot': (264, 108, 'down'),
             },
         },
+        {
+            # 2-pole CB with auxiliary contact (sheet 11/7 -CB1, -CB2).
+            # Two main phases L1/L2 ~131 px apart, plus an aux contact
+            # column ~262 px past L1 (only emerges below the device,
+            # so no C1_top seed).  Pin offsets calibrated from x-axis
+            # vertical-wire probes at y = cy ± (60..200).
+            'name': 'cb_2pole_with_aux',
+            'seeds': {
+                'L1_top': (130,  12, 'up'),
+                'L2_top': (261,  12, 'up'),
+                'L1_bot': (130, 120, 'down'),
+                'L2_bot': (261, 120, 'down'),
+                'C1_bot': (393, 120, 'down'),
+            },
+        },
     ],
 }
 
 # MSP family: 3-phase motor protector with auxiliary contact stack.
 # Verified on:
-#   sheet 11/1   -MSP11  (10-pin: 3 main + 4 aux)     → msp_10pin
+#   sheet 11/1   -MSP11  (10-pin: 3 main + 4 aux)        → msp_10pin
+#   sheet 11/8   -MSP14, -MSP15 (same geometry)          → msp_10pin
+#   sheet 11/8   -MSP14A (label 44 px wider, cx shifted) → msp_10pin_wide_label
 MSP_FAMILY = {
     'label_regex': r'^-MSP[0-9]+[A-Z]?$',
     'variants': [
@@ -108,13 +126,38 @@ MSP_FAMILY = {
                 'L3_bot': (431, 327, 'down'),
             },
         },
+        {
+            # MSP14A on sheet 11/8 has the same physical device body as
+            # MSP11/MSP14/MSP15 but a 44 px wider label bbox (the trailing
+            # "A" character).  This shifts label cx ~22 px right of the
+            # body's true center, putting all pin offsets ~27 px greater
+            # than msp_10pin's calibration.  Pins themselves are at the
+            # exact same intra-device spacing — only the label-relative
+            # offset differs.  Pin offsets calibrated from vertical-wire
+            # probes around MSP14A (cx=1706, cy=1637).
+            'name': 'msp_10pin_wide_label',
+            'seeds': {
+                'L1_top': (325,  44, 'up'),
+                'L2_top': (390,  42, 'up'),
+                'L3_top': (456,  43, 'up'),
+                'A1_top': (588,  43, 'up'),
+                'A2_top': (718,  44, 'up'),
+                'A1_mid': (588, 156, 'down'),
+                'A2_mid': (718, 154, 'down'),
+                'L1_bot': (325, 327, 'down'),
+                'L2_bot': (390, 328, 'down'),
+                'L3_bot': (456, 327, 'down'),
+            },
+        },
     ],
 }
 
 # DBK family: harmonic suppressor / distribution block.  Three phase
-# inputs at top, six outputs at bottom (each phase splits into a pair).
+# inputs at top, outputs at bottom (geometry varies by variant).
 # Verified on:
-#   sheet 11/1   -DBK1  (9-pin: 3 in + 6 out)         → dbk_9pin
+#   sheet 11/1   -DBK1  (9-pin: 3 in + 6 out, splits) → dbk_9pin
+#   sheet 11/7   -DBK1  (6-pin: 3 in + 3 out, no splits, more vertically
+#                        extended body)               → dbk_6pin_compressed
 DBK_FAMILY = {
     'label_regex': r'^-DBK[0-9]+[A-Z]?$',
     'variants': [
@@ -130,6 +173,23 @@ DBK_FAMILY = {
                 'L2_bot_b': (414, +130, 'down'),
                 'L3_bot_a': (512, +129, 'down'),
                 'L3_bot_b': (579, +131, 'down'),
+            },
+        },
+        {
+            # Sheet 11/7 -DBK1 is taller (label sits at body's vertical
+            # center, wires emerge ~60 px above and ~150 px below) and
+            # has only 3 outputs — no a/b split-pair fan-out.  Phase
+            # spacing is also tighter: ~132 px vs 197 px on 11/1.
+            # Pin offsets calibrated from vertical-wire probes at y =
+            # cy ± 60..200.
+            'name': 'dbk_6pin_compressed',
+            'seeds': {
+                'L1_top': (184,  -50, 'up'),
+                'L2_top': (316,  -50, 'up'),
+                'L3_top': (447,  -50, 'up'),
+                'L1_bot': (184, +120, 'down'),
+                'L2_bot': (316, +120, 'down'),
+                'L3_bot': (447, +120, 'down'),
             },
         },
     ],
@@ -150,6 +210,32 @@ MOV_FAMILY = {
                 'L2_top': (557,  -3, 'up'),
                 'L3_top': (848,  -3, 'up'),
                 'PE_bot': (557, +330, 'down'),
+            },
+        },
+    ],
+}
+
+# CONT family: 3-pole power contactor.  Three phase wires enter from
+# above and exit below, no auxiliary contacts on the main body itself
+# (separate aux blocks are drawn as their own devices).  OCR routinely
+# glues the device label with its cabinet modifier — '-CONT10' becomes
+# '-CONT10+E13' as a single token — so the regex is permissive.
+# Verified on:
+#   sheet 11/8   -CONT10+E13   (6-pin: 3 in + 3 out)    → cont_3pole
+#   sheet 11/8   -CONT24+E13   (same geometry)          → cont_3pole
+#   sheet 11/8   -CONT22+E13   (same geometry)          → cont_3pole
+CONT_FAMILY = {
+    'label_regex': r'^-CONT[0-9]+(?:\+E[0-9]+)?$',
+    'variants': [
+        {
+            'name': 'cont_3pole',
+            'seeds': {
+                'L1_top': (154,  -15, 'up'),
+                'L2_top': (220,  -15, 'up'),
+                'L3_top': (285,  -15, 'up'),
+                'L1_bot': (154, +120, 'down'),
+                'L2_bot': (220, +120, 'down'),
+                'L3_bot': (285, +120, 'down'),
             },
         },
     ],
@@ -520,9 +606,12 @@ def resolve_family_template(family, anchor, binary,
         win = b[max(0,y-2):y+3, max(0,x-2):x+3] > 0
         return int(win.sum()) >= 3
 
+    best_ratio = -1.0
+    best_avg_dist = float('inf')
     for variant in family['variants']:
         snapped = {}
         hits = 0
+        total_hit_dist = 0.0
         for pin, (dx, dy, d) in variant['seeds'].items():
             sx, sy = cx + dx, cy + dy
             nx, ny = snap_seed_to_wire(binary, sx, sy, d,
@@ -531,7 +620,25 @@ def resolve_family_template(family, anchor, binary,
             snapped[pin] = (nx, ny, d)
             if _hit(binary, nx, ny):
                 hits += 1
-        if hits > best_hits:
+                total_hit_dist += ((nx - sx) ** 2 + (ny - sy) ** 2) ** 0.5
+        n = len(variant['seeds'])
+        ratio = hits / n if n else 0.0
+        avg_dist = (total_hit_dist / hits) if hits > 0 else float('inf')
+        # Rank lexicographically by (hit_ratio, -avg_dist, hits):
+        #   1) Higher hit ratio wins (variant covers more pins).
+        #   2) On ties: smaller average snap distance wins — when two
+        #      variants both hit 100% of their pins, the one whose pins
+        #      were CLOSER to where the variant predicted (4 px instead
+        #      of 23 px) is the one truly calibrated for this device.
+        #      The other is scoring high by accidentally snapping to
+        #      label glyphs or neighbouring devices' wires.
+        #   3) Final tiebreaker: raw hit count (richer variant wins).
+        # Concrete case: sheet 11/8 -CB7 — cb1_with_aux scores 8/8
+        # but avg_dist=23 (snapping to glyphs), while cb1_simple scores
+        # 6/6 with avg_dist=4 (real wires).  cb1_simple wins on dist.
+        if (ratio, -avg_dist, hits) > (best_ratio, -best_avg_dist, best_hits):
+            best_ratio = ratio
+            best_avg_dist = avg_dist
             best_hits = hits
             best_variant = variant
             best_seeds = snapped
