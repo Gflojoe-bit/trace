@@ -70,16 +70,23 @@ Split rules applied in order:
     ('-CONT10' over '+E13' becomes one paragraph '-CONT10+E13' with
     bbox height ~87 px = 2x normal line height).
 
-    When a paragraph's text matches '^-[A-Z]+\\d+[A-Z]?\\+[A-Z]\\d+$'
-    AND its height exceeds 60 px (the 2-line glue signature), split
-    into two paragraphs at the bbox y-midpoint:
+    Restricted to the 5 device families that have line-tracer
+    templates today:  PB, CB, MSP, CONT, DBK
+    (with mixed-case OCR variants like '-DBk1' also matched).
+
+    When a paragraph's text matches DEVICE_CABINET_GLUE_RE AND its
+    height exceeds 60 px (the 2-line glue signature), split into two
+    paragraphs at the bbox y-midpoint:
       - top half (low y) gets the device label '-XXNN' / '-XXNNA'
       - bottom half (high y) gets the cabinet modifier '+XNN'
 
-    Family-agnostic: catches CONT, DBK, S, MSP, CB, CT, etc.
     Documented cases:
-      sheet 11/8 : -CONT10/22/24 + E13   (original Rule O target)
-      sheet 11/10: -DBK1, -DBK3, -S10 + E20 (generalize follow-up)
+      sheet 11/8 : -CONT10/22/24 + E13
+      sheet 11/10: -DBK1, -DBK3 + E20
+
+    NOT covered (no template yet): X (terminal blocks), W (wire refs),
+    S (selector switches), CBB, etc.  Add to DEVICE_FAMILIES when a
+    new template family ships.
 
     See OCR_CONT_LABEL_GLUE.md and OCR_DEVICE_CABINET_GLUE_GENERALIZE.md
     for context.
@@ -502,15 +509,25 @@ SHEET_REF_TAIL_RE = re.compile(r"^\d+\.\d+$")
 SLASH_CROSSREF_TOKEN_RE = re.compile(r"^/\d+\.\d+$")
 
 # Rule O: 2-line stacked label glue (e.g. '-CONT10' over '+E13'
-# becomes '-CONT10+E13' as one paragraph).  Family-agnostic — catches
-# CONT, DBK, S, MSP, CB, CT, etc.  The family-prefix portion accepts
-# mixed case ('-DBk1' is a known OCR variant of '-DBK1') but the
-# cabinet modifier stays uppercase since '+E13' is the glossary
-# canonical form.  The bbox height guard (>60 px) ensures this is a
-# 2-line glue rather than a single-line token that happens to contain
-# the same shape.
+# becomes '-CONT10+E13' as one paragraph).  Restricted to the device
+# families that have line-tracer templates today: PB, CB, MSP, CONT,
+# DBK.  Wire-label / terminal / switch families (X, W, S, CBB, ...)
+# intentionally NOT covered — they don't have templates yet, and
+# splitting their cabinet modifier off would change downstream behavior
+# we haven't validated.  Add new families to DEVICE_FAMILIES when
+# their template lands.
+#
+# Family prefix accepts mixed case ('-DBk1' is a known OCR variant of
+# '-DBK1') but the cabinet modifier stays uppercase since '+E13' is
+# the glossary canonical form.  The bbox height guard (>60 px) ensures
+# this is a 2-line glue rather than a single-line token that happens
+# to share the same shape.
+DEVICE_FAMILIES = ("PB", "CB", "MSP", "CONT", "DBK")
+_FAMILY_ALT = "|".join(
+    "".join(f"[{c}{c.lower()}]" for c in fam) for fam in DEVICE_FAMILIES
+)
 DEVICE_CABINET_GLUE_RE = re.compile(
-    r"^(-[A-Za-z]+\d+[A-Za-z]?)(\+[A-Z]\d+)$"
+    rf"^(-(?:{_FAMILY_ALT})\d+[A-Za-z]?)(\+[A-Z]\d+)$"
 )
 DEVICE_2LINE_HEIGHT_PX = 60
 
