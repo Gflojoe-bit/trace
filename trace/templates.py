@@ -215,6 +215,32 @@ MOV_FAMILY = {
     ],
 }
 
+# CONT family: 3-pole power contactor.  Three phase wires enter from
+# above and exit below, no auxiliary contacts on the main body itself
+# (separate aux blocks are drawn as their own devices).  OCR routinely
+# glues the device label with its cabinet modifier — '-CONT10' becomes
+# '-CONT10+E13' as a single token — so the regex is permissive.
+# Verified on:
+#   sheet 11/8   -CONT10+E13   (6-pin: 3 in + 3 out)    → cont_3pole
+#   sheet 11/8   -CONT24+E13   (same geometry)          → cont_3pole
+#   sheet 11/8   -CONT22+E13   (same geometry)          → cont_3pole
+CONT_FAMILY = {
+    'label_regex': r'^-CONT[0-9]+(?:\+E[0-9]+)?$',
+    'variants': [
+        {
+            'name': 'cont_3pole',
+            'seeds': {
+                'L1_top': (154,  -15, 'up'),
+                'L2_top': (220,  -15, 'up'),
+                'L3_top': (285,  -15, 'up'),
+                'L1_bot': (154, +120, 'down'),
+                'L2_bot': (220, +120, 'down'),
+                'L3_bot': (285, +120, 'down'),
+            },
+        },
+    ],
+}
+
 PB_TEMPLATE = {
     'label_prefix': '-PB',   # matches -PB1, -PB2, ...
     'box': (86, 8, 334, 127),
