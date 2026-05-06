@@ -116,6 +116,19 @@ Split rules applied in order:
     derive).  Case (upper/lower) of synthesized siblings follows
     majority of detected siblings in the same instance.
 
+  Rule P  CORRECT_LEADING_1_AS_SLASH
+    Google sometimes reads a slash glyph as digit '1' on small/dense
+    labels. A token like '18.8' (1 + digit + . + digit) at a position
+    where a slash cross-ref makes sense is almost certainly the
+    misread of '/8.8'. Rule P replaces the leading '1' with '/' for
+    tokens matching the narrow pattern '^1\\d\\.\\d$'. Examples:
+      '18.8' -> '/8.8'   (sheet 11/10 upper-left case)
+      '17.5' -> '/7.5'
+      '14.2' -> '/4.2'
+    Conservative — matches only single-digit-then-decimal-then-single-
+    digit. Broader '1\\d+\\.\\d+' shapes are left alone (legitimate
+    measurements like '120.5' might be real values).
+
   Rule N  STRIP_LEADING_I
     Google reads a thin vertical wire stroke immediately to the left
     of a label as the letter 'I' and prepends it to the label text.
@@ -1086,6 +1099,62 @@ def _strip_leading_i(p: Dict) -> bool:
     return True
 
 
+# Rule P: leading '1' OCR artifact for slash cross-refs.  Pattern is
+# narrow — single digit before and after the decimal — to minimise
+# false positives on legitimate measurements ('120.5', '12.5' etc).
+LEADING_1_AS_SLASH_RE = re.compile(r"^1(\d\.\d)$")
+
+
+def _correct_leading_1_as_slash(p: Dict) -> bool:
+    """Rule P: replace a leading '1' with '/' on tokens matching
+    '^1\\d\\.\\d$'.  Google misreads a slash glyph as digit '1' on
+    small/dense labels — '/8.8' becomes '18.8' in the OCR output.
+
+    Examples:
+      '18.8' -> '/8.8'   (sheet 11/10 upper-left case)
+      '17.5' -> '/7.5'
+
+    Bbox is unchanged; the corrected token sits at the same position
+    Vision detected the original.
+
+    Returns True if the paragraph was modified.
+    """
+    text = p.get("text_nospace", "")
+    if text.startswith("*"):
+        text = text[1:]
+    m = LEADING_1_AS_SLASH_RE.match(text)
+    if not m:
+        return False
+
+    new_nospace = "/" + m.group(1)
+
+    words = list(p.get("words", []))
+    if not words:
+        return False
+    # Most likely shape: a single glued token ('18.8').
+    if len(words) == 1 and words[0] == text:
+        new_words = [new_nospace]
+    else:
+        # Unexpected tokenization — leave alone rather than risk
+        # corrupting the words list.
+        return False
+
+    p["words"] = new_words
+    p["word_count"] = len(new_words)
+    p["text_nospace"] = new_nospace
+    p["text_joined"] = new_nospace
+    if "text_normalized" in p:
+        p["text_normalized"] = new_nospace
+
+    existing = p.get("fuzz_corrections", [])
+    existing.append({
+        "index": 0, "original": text, "corrected": new_nospace,
+        "rule": "P",
+    })
+    p["fuzz_corrections"] = existing
+    return True
+
+
 def _strip_leading_noise_dot(p: Dict) -> bool:
     """Rule L: strip leading '.' OCR noise from './N.N' patterns.
 
@@ -1337,6 +1406,10 @@ def apply_filter(paragraphs: List[Dict], detections: List[Dict],
     # Rule N — strip / substitute leading 'I' wire-stroke artifact.
     for p in out:
         _strip_leading_i(p)
+
+    # Rule P — replace leading '1' with '/' for slash-misread tokens.
+    for p in out:
+        _correct_leading_1_as_slash(p)
 
     # Rule C — fuzz-correct OCR errors against known label sets.
     for p in out:
