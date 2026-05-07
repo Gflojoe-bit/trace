@@ -70,16 +70,23 @@ Split rules applied in order:
     ('-CONT10' over '+E13' becomes one paragraph '-CONT10+E13' with
     bbox height ~87 px = 2x normal line height).
 
-    When a paragraph's text matches '^-[A-Z]+\\d+[A-Z]?\\+[A-Z]\\d+$'
-    AND its height exceeds 60 px (the 2-line glue signature), split
-    into two paragraphs at the bbox y-midpoint:
+    Restricted to the 5 device families that have line-tracer
+    templates today:  PB, CB, MSP, CONT, DBK
+    (with mixed-case OCR variants like '-DBk1' also matched).
+
+    When a paragraph's text matches DEVICE_CABINET_GLUE_RE AND its
+    height exceeds 60 px (the 2-line glue signature), split into two
+    paragraphs at the bbox y-midpoint:
       - top half (low y) gets the device label '-XXNN' / '-XXNNA'
       - bottom half (high y) gets the cabinet modifier '+XNN'
 
-    Family-agnostic: catches CONT, DBK, S, MSP, CB, CT, etc.
     Documented cases:
-      sheet 11/8 : -CONT10/22/24 + E13   (original Rule O target)
-      sheet 11/10: -DBK1, -DBK3, -S10 + E20 (generalize follow-up)
+      sheet 11/8 : -CONT10/22/24 + E13
+      sheet 11/10: -DBK1, -DBK3 + E20
+
+    NOT covered (no template yet): X (terminal blocks), W (wire refs),
+    S (selector switches), CBB, etc.  Add to DEVICE_FAMILIES when a
+    new template family ships.
 
     See OCR_CONT_LABEL_GLUE.md and OCR_DEVICE_CABINET_GLUE_GENERALIZE.md
     for context.
@@ -132,6 +139,33 @@ Split rules applied in order:
     Conservative — matches only single-digit-then-decimal-then-single-
     digit. Broader '1\\d+\\.\\d+' shapes are left alone (legitimate
     measurements like '120.5' might be real values).
+
+  Rule Q  SYNTHESIZE_PHASE_PIN_SIBLINGS
+    Mirror of Rule M for phase-pin labels (L1/L2/L3, V1/V2/V3) on
+    3-phase device pin rows.  Same OCR-coverage gap that motor
+    triplets hit — when 2 of 3 phase pins are detected on a device's
+    pin row, synthesize the missing 3rd from the spacing of the
+    two detected siblings.
+
+    Documented case: sheet 11/7 -DBK1 top row has L2 + L3 detected,
+    L1 missing.  After Rule Q the top row has all 3, the line
+    tracer's shared-row guard activates, horizontal seeds blocked.
+
+    Three guards prevent the most common false-positive class
+    (two unrelated same-row L-pins on different devices):
+
+      (a) DISTINCT DIGITS — two pins with the same digit (['L2','L2'])
+          mean two separate devices, not a partial triplet.  Skip.
+      (b) SPACING SANITY  — adjacent phase pins are ~100-200 px apart
+          at 500 DPI.  Reject pairs whose per-digit spacing exceeds
+          PHASE_PIN_MAX_SPACING_PX (default 300).
+      (c) ON-PAGE CHECK   — projected x for the missing sibling must
+          be inside [0, sheet_width].
+
+    Since the proximity-to-device-anchor guard from the design doc
+    would require loading device anchors, we start with the simpler
+    spacing guard.  If regression catches false positives on golden
+    sheets, add proximity check on top.
 
   Rule N  STRIP_LEADING_I
     Google reads a thin vertical wire stroke immediately to the left
@@ -502,15 +536,25 @@ SHEET_REF_TAIL_RE = re.compile(r"^\d+\.\d+$")
 SLASH_CROSSREF_TOKEN_RE = re.compile(r"^/\d+\.\d+$")
 
 # Rule O: 2-line stacked label glue (e.g. '-CONT10' over '+E13'
-# becomes '-CONT10+E13' as one paragraph).  Family-agnostic — catches
-# CONT, DBK, S, MSP, CB, CT, etc.  The family-prefix portion accepts
-# mixed case ('-DBk1' is a known OCR variant of '-DBK1') but the
-# cabinet modifier stays uppercase since '+E13' is the glossary
-# canonical form.  The bbox height guard (>60 px) ensures this is a
-# 2-line glue rather than a single-line token that happens to contain
-# the same shape.
+# becomes '-CONT10+E13' as one paragraph).  Restricted to the device
+# families that have line-tracer templates today: PB, CB, MSP, CONT,
+# DBK.  Wire-label / terminal / switch families (X, W, S, CBB, ...)
+# intentionally NOT covered — they don't have templates yet, and
+# splitting their cabinet modifier off would change downstream behavior
+# we haven't validated.  Add new families to DEVICE_FAMILIES when
+# their template lands.
+#
+# Family prefix accepts mixed case ('-DBk1' is a known OCR variant of
+# '-DBK1') but the cabinet modifier stays uppercase since '+E13' is
+# the glossary canonical form.  The bbox height guard (>60 px) ensures
+# this is a 2-line glue rather than a single-line token that happens
+# to share the same shape.
+DEVICE_FAMILIES = ("PB", "CB", "MSP", "CONT", "DBK")
+_FAMILY_ALT = "|".join(
+    "".join(f"[{c}{c.lower()}]" for c in fam) for fam in DEVICE_FAMILIES
+)
 DEVICE_CABINET_GLUE_RE = re.compile(
-    r"^(-[A-Za-z]+\d+[A-Za-z]?)(\+[A-Z]\d+)$"
+    rf"^(-(?:{_FAMILY_ALT})\d+[A-Za-z]?)(\+[A-Z]\d+)$"
 )
 DEVICE_2LINE_HEIGHT_PX = 60
 
@@ -1040,6 +1084,124 @@ def _synthesize_motor_row_siblings(out: List[Dict],
     return synthesized
 
 
+# Rule Q: phase-pin row completion.
+# Phase pins are L1/L2/L3 or V1/V2/V3 labels on 3-phase device pin rows.
+_PHASE_PIN_RE = re.compile(r"^([LV])([1-3])$")
+# Per-digit spacing cap.  Real device pin rows are tightly spaced
+# (DBK1 row on sheet 11/7 measured ~132 px between L2 and L3).
+# Anything wider strongly suggests two unrelated pins, not a partial
+# triplet.  300 px gives plenty of headroom for sparser layouts.
+PHASE_PIN_MAX_SPACING_PX = 300
+
+
+def _synthesize_phase_pin_siblings(out: List[Dict],
+                                   y_tolerance: int = 8,
+                                   max_spacing: int = PHASE_PIN_MAX_SPACING_PX,
+                                   sheet_width: int = 5183) -> List[Dict]:
+    """Rule Q: synthesize a missing phase-pin sibling (L1/L2/L3 or
+    V1/V2/V3) when exactly 2 of the 3 are detected on the same y-row
+    with the same letter prefix.
+
+    Mirrors Rule M's algorithm but for phase-pin triplets instead of
+    motor terminal triplets.  Returns synthesized paragraph dicts;
+    caller appends them to `out`.
+
+    Guards (see docstring at top of module — Rule Q):
+      a) digits must be distinct (skip ['L2','L2'] etc.)
+      b) per-digit spacing <= max_spacing
+      c) projected x for the missing sibling on-page (0 <= cx <= sheet_width)
+    """
+    import statistics
+    from collections import defaultdict
+
+    pins = []
+    for p in out:
+        text = p.get("text_normalized") or p.get("text_nospace") or ""
+        if text.startswith("*"):
+            text = text[1:]
+        m = _PHASE_PIN_RE.match(text)
+        if not m:
+            continue
+        pins.append({
+            "letter": m.group(1),
+            "digit": int(m.group(2)),
+            "x": p["x"], "y": p["y"],
+            "width": p["width"], "height": p["height"],
+            "cx": p["x"] + p["width"] // 2,
+            "cy": p["y"] + p["height"] // 2,
+            "para": p,
+        })
+
+    if len(pins) < 2:
+        return []
+
+    by_letter = defaultdict(list)
+    for pin in pins:
+        by_letter[pin["letter"]].append(pin)
+
+    synthesized = []
+    for letter, members in by_letter.items():
+        members.sort(key=lambda mm: mm["cy"])
+        rows = [[members[0]]]
+        for mm in members[1:]:
+            if abs(mm["cy"] - rows[-1][-1]["cy"]) <= y_tolerance:
+                rows[-1].append(mm)
+            else:
+                rows.append([mm])
+
+        for row in rows:
+            if len(row) != 2:
+                continue
+            s = sorted(row, key=lambda mm: mm["digit"])
+            d1, d2 = s[0]["digit"], s[1]["digit"]
+            # Guard (a): distinct digits
+            if d1 == d2:
+                continue
+            # Guard (b): per-digit spacing
+            digit_diff = d2 - d1
+            spacing = abs(s[1]["cx"] - s[0]["cx"]) / digit_diff
+            if spacing > max_spacing:
+                continue
+            # Find missing digit
+            missing_digit = ({1, 2, 3} - {d1, d2}).pop()
+            # Project x for missing sibling
+            anchor = s[0]
+            miss_cx = int(round(
+                anchor["cx"] + (missing_digit - anchor["digit"]) * spacing
+            ))
+            # Guard (c): on-page
+            if miss_cx < 0 or miss_cx > sheet_width:
+                continue
+
+            cy = int(statistics.median(mm["cy"] for mm in row))
+            width = int(statistics.median(mm["width"] for mm in row))
+            height = int(statistics.median(mm["height"] for mm in row))
+
+            text = f"{letter}{missing_digit}"
+            x = miss_cx - width // 2
+            y = cy - height // 2
+            synthesized.append({
+                "text_nospace": text,
+                "text_joined": text,
+                "text_normalized": text,
+                "text_kind": "note",
+                "words": [text],
+                "word_count": 1,
+                "x": x, "y": y, "width": width, "height": height,
+                "orientation": "horizontal",
+                "origin_idx": -1,
+                "sub_idx": 0,
+                "rule": "Q",
+                "tight": False,
+                "synthesized": True,
+                "synthesized_from": [
+                    mm["para"].get("origin_idx", -1) for mm in row
+                ],
+            })
+
+    return synthesized
+
+
 # Patterns that constitute a "valid label" for Rule N's safety check.
 # A leading-'I' token is stripped only if the bare result matches one
 # of these.  Conservative — random tokens like 'IN' or 'IS' don't match.
@@ -1452,5 +1614,17 @@ def apply_filter(paragraphs: List[Dict], detections: List[Dict],
             p["origin_idx"] = -1
             p["sub_idx"] = sub_idx
         out.extend(synthesized)
+
+    # Rule Q — synthesize missing phase-pin siblings (L1/L2/L3 or
+    # V1/V2/V3 on 3-phase device pin rows).  Mirrors Rule M but for
+    # phase pins.  Runs after Rule M so motor-row-derived spacing
+    # doesn't conflict.
+    phase_synthesized = _synthesize_phase_pin_siblings(out)
+    if phase_synthesized:
+        next_sub = sum(1 for p in out if p.get("origin_idx") == -1)
+        for i, p in enumerate(phase_synthesized):
+            p["origin_idx"] = -1
+            p["sub_idx"] = next_sub + i
+        out.extend(phase_synthesized)
 
     return out
