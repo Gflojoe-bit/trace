@@ -61,6 +61,36 @@ represent correct new behavior.
   changes. Treat rectangle-only failures as a re-baseline candidate,
   not a regression, when rectangle code is in flight.
 
+## 2026-05-08 — Re-baseline 10/103 after Rule R + Rule S
+
+Two new paragraph-filter rules landed on `claude/friendly-mendel`:
+
+- **Rule R** (`split_phase_pin_prefix`) — splits a leading L1/L2/L3
+  (or V1/V2/V3) off a paragraph when the glyph gap to the next word
+  is >=30 px.  Fires twice in the corpus: 10/103 idx 23 (`L3 PE`)
+  and 11/10 idx 57 (`L3 PE - busbar` on -DBK3 bottom row).
+- **Rule S** (`fuzz_single_char_misread`) — corrects two single-
+  character OCR misreads on terminal-numbering rows: bare `&` -> `8`
+  (unconditional) and bare `0` -> `9` (gated on a same-row `8`
+  neighbor within 150 px x / ±10 px y).  Fires twice on 10/103
+  FAN CONTROLLER row (terminals 8 and 9).
+
+Combined effect on 10/103:
+
+| Count | old | new | Δ | reason |
+|---|---|---|---|---|
+| paragraphs | 109 | 111 | +2 | Rule R splits `L3 PE` into 2 paragraphs (+1); Rule Q now synthesizes the missing `L2` at cy=1413 because L1 + L3 are visible siblings (+1) |
+| segments | 84 | 92 | +8 | new wire-trace seeds from synthesized `L2`, split `L3` and `PE`, and corrected `8`/`9` terminals |
+| nets | 53 | 55 | +2 | downstream of the new segments |
+| buses / dots / rectangles | unchanged | | | rule changes did not affect dense-zone or rectangle layers |
+
+Other 7 sheets unchanged.  10/102 had a transient +1 paragraph from
+OCR variance (Google Vision split `2000AF1200AT` into two paragraphs
+this run); not from Rule R or S, expected to flip back on a future
+run, so its baseline is left alone.
+
+Commits: `8e1a1b5` (Rule R), `3ddb160` (Rule S).
+
 ## 2026-05-03 — Golden baseline switched to scan detector (8/8 PASS)
 
 `scripts/check_golden.py` now invokes `detect_rectangles_scan.py`

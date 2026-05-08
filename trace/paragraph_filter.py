@@ -167,6 +167,30 @@ Split rules applied in order:
     spacing guard.  If regression catches false positives on golden
     sheets, add proximity check on top.
 
+  Rule R  SPLIT_PHASE_PIN_PREFIX
+    Google Vision sometimes glues a phase-pin label (L1/L2/L3 or
+    V1/V2/V3) to an adjacent label that happens to share its y-row.
+    Sheet 11/10 -DBK3 bottom row: 'L3 PE - busbar' arrives as one
+    paragraph with words=['L3','PE','-','busbar'].  Without splitting,
+    the L3 anchor is invisible to the shared-row guard and Rule Q
+    can't complete the row.
+
+    Fires when:
+      - words[0] matches ^[LV][1-3]$ pre-fuzz, AND
+      - words[1] is glyph-wise to the right of words[0], AND
+      - the glyph gap between words[0] and words[1] >= 30 px.
+
+    Pre-fuzz match protects compound labels like 'LZ-SPARE-HVR-GCS'
+    (10/101) where the OCR returns 'LZ' (corrected to L2 only later
+    by Rule C).  Glyph-gap threshold separates whitespace-spaced
+    tokens (51-66 px gaps observed) from hyphen-joined compounds
+    (3-11 px gaps observed).
+
+    After Rule R the bottom row of -DBK3 has L2 + L3 detected,
+    Rule Q completes the row by synthesizing L1, the shared-row
+    guard activates, and the line tracer no longer emits stray
+    horizontal seeds along the device's bottom edge.
+
   Rule N  STRIP_LEADING_I
     Google reads a thin vertical wire stroke immediately to the left
     of a label as the letter 'I' and prepends it to the label text.
@@ -189,6 +213,24 @@ Split rules applied in order:
     Bbox is unchanged (still spans the area where the dropped dot
     was — wire tracer will anchor slightly off-center but in the
     correct neighborhood).
+
+  Rule S  FUZZ_SINGLE_CHAR_MISREAD
+    Two single-character OCR misreads that Google Vision produces on
+    terminal-numbering rows:
+      '&' -> '8'   (digit 8 read as ampersand)
+      '0' -> '9'   (digit 9 read as zero) — gated
+    Documented case: sheet 10/103 FAN CONTROLLER terminal row at
+    cy~918, where terminals 8 and 9 fail to OCR as digits.
+
+    The '&' correction is unconditional (only one bare '&' in the
+    whole corpus, the FAN CONTROLLER 8 itself).  The '0' correction
+    fires only when a same-row neighbor (within 150 px x, ±10 px y)
+    is a bare '8'/'just-corrected &'.  Without the guard, sheet
+    10/102 cy~2946 (a row of 21 bare '0' tokens — a legitimate
+    '0 AWG' wire-spec annotation) would be clobbered to '9 AWG'.
+
+    Runs after Rule C so any '8' produced by Rule C fuzz correction
+    counts as a guard token for the '0' check.
 
   Rule C  FUZZ_CORRECT_OCR_ERRORS
     After splitting, correct single-character OCR errors against
@@ -869,6 +911,63 @@ def split_pin_row(para: Dict, detections: List[Dict]
     return groups, None  # signal: use standard match_words_to_groups
 
 
+# Rule R: phase-pin prefix split.  Minimum horizontal gap (in raw OCR
+# pixels) between the phase-pin glyph and the following word's glyph
+# for the split to fire.  Tight gaps (<30 px) indicate a hyphen-joined
+# compound label (e.g. 'L2-SPARE-HVR-GCS') and must NOT split; wide
+# gaps (>=30 px) indicate whitespace separation between distinct
+# tokens (sheet 11/10 -DBK3 'L3 PE - busbar' has a 51 px gap).
+PHASE_PIN_PREFIX_MIN_GAP_PX = 30
+
+
+def split_phase_pin_prefix(para: Dict, detections: List[Dict],
+                           min_gap_px: int = PHASE_PIN_PREFIX_MIN_GAP_PX
+                           ) -> Tuple[Optional[List[List[str]]],
+                                      Optional[List[List[Dict]]]]:
+    """Rule R: split a leading phase-pin token (L1/L2/L3, V1/V2/V3)
+    off the front of a paragraph when its glyph is separated from the
+    next word by a wide horizontal gap.
+
+    Target shape (sheet 11/10 -DBK3 bottom phase row):
+      Google Vision returns ['L3', 'PE', '-', 'busbar'] as one
+      paragraph because the L3 phase pin and the adjacent 'PE-busbar'
+      wire label happen to share a y-row.  Without splitting, the L3
+      anchor is invisible to the line tracer's shared-row guard and
+      to Rule Q's phase-pin row completion.
+
+    Guards (regression-safe across the corpus):
+      a) words[0] must match ^[LV][1-3]$ exactly (pre-fuzz).  Cases
+         like 'LZ-SPARE-HVR-GCS' on 10/101 are protected because the
+         OCR token 'LZ' (corrected to L2 only by Rule C, later) does
+         not match.
+      b) words[1]'s glyph must be to the RIGHT of words[0]'s glyph.
+         Filters out vertically-stacked or rotated paragraphs where
+         Google's word order does not follow x-order (e.g. 'L2 O'
+         on 11/5 and 11/6 has the 'O' glyph left of 'L2').
+      c) Glyph gap >= min_gap_px.  Tight gaps mean a hyphen-joined
+         compound label whose dashes Google split into separate
+         words (e.g. 'L2-SPARE-HVR-GCS' has 3 px gaps); wide gaps
+         mean whitespace-separated tokens.
+    """
+    words = para.get("words", [])
+    if len(words) < 2:
+        return None, None
+    if not _PHASE_PIN_RE.match(words[0]):
+        return None, None
+
+    candidates = words_inside_paragraph(detections, para)
+    g0 = next((g for g in candidates if g.get("text") == words[0]), None)
+    g1 = next((g for g in candidates if g.get("text") == words[1]), None)
+    if g0 is None or g1 is None:
+        return None, None
+
+    gap = g1["x"] - (g0["x"] + g0["width"])
+    if gap < min_gap_px:
+        return None, None
+
+    return [[words[0]], words[1:]], None
+
+
 def split_digit_groups(para: Dict, detections: List[Dict],
                        threshold: int) -> Tuple[
                            Optional[List[List[str]]], Optional[List[List[Dict]]]]:
@@ -1330,6 +1429,94 @@ def _correct_leading_1_as_slash(p: Dict) -> bool:
     return True
 
 
+# Rule S: same-row neighbor distance for the '0' -> '9' correction.
+# The '&'/'8' guard token must lie within these tolerances to count
+# as a co-occurring misread on the same terminal row.
+RULE_S_NEIGHBOR_X_PX = 150
+RULE_S_NEIGHBOR_Y_PX = 10
+
+
+def _apply_rule_s_correction(p: Dict, new_text: str, original: str) -> None:
+    """Rewrite a single-char paragraph's text fields to `new_text`,
+    preserving any leading '*' Excel escape and the bbox.  Records the
+    correction in fuzz_corrections (matching Rule P's convention)."""
+    star = "*" if p.get("text_nospace", "").startswith("*") else ""
+    new_nospace = star + new_text
+    p["text_nospace"] = new_nospace
+    p["text_joined"] = new_nospace
+    p["words"] = [new_text]
+    p["word_count"] = 1
+    if "text_normalized" in p:
+        p["text_normalized"] = new_text
+    existing = p.get("fuzz_corrections", [])
+    existing.append({
+        "index": 0, "original": original, "corrected": new_text,
+        "rule": "S",
+    })
+    p["fuzz_corrections"] = existing
+
+
+def _fuzz_single_char_misread(out: List[Dict]) -> int:
+    """Rule S: correct two single-character OCR misreads that Google
+    Vision produces on terminal-numbering rows:
+
+      bare '&' -> '8'   (digit 8 read as ampersand)
+      bare '0' -> '9'   (digit 9 read as zero)
+
+    Documented case: sheet 10/103 FAN CONTROLLER terminal row at
+    cy~918 — terminals 1-12 are labelled across the row, but Google
+    misreads the '8' as '&' and the '9' as '0', leaving the line
+    tracer without anchors on those two positions.
+
+    Guards:
+      a) '&' -> '8'  fires unconditionally on any single-char paragraph
+         whose text_nospace is exactly '&'.  Across the full corpus
+         only ONE bare '&' exists (the FAN CONTROLLER 8 misread),
+         so blanket replacement is safe.
+      b) '0' -> '9'  fires only when a same-row neighbor (within
+         RULE_S_NEIGHBOR_X_PX horizontally and RULE_S_NEIGHBOR_Y_PX
+         vertically) is itself a bare '8' (or just-corrected '&').
+         This protects legitimate '0 AWG' wire-spec rows like sheet
+         10/102 cy~2946 (21 bare zeros, no neighboring '8' / '&'),
+         which would otherwise be clobbered.
+
+    The '&' correction runs first so that just-corrected '8's count
+    as guard tokens for the subsequent '0' -> '9' check.
+    Returns total number of corrections applied.
+    """
+    def _bare(p: Dict) -> str:
+        t = p.get("text_nospace") or ""
+        return t[1:] if t.startswith("*") else t
+
+    corrections = 0
+
+    # Pass 1: '&' -> '8' (unconditional)
+    for p in out:
+        if _bare(p) == "&":
+            _apply_rule_s_correction(p, "8", "&")
+            corrections += 1
+
+    # Pass 2: '0' -> '9' (gated on same-row '8' neighbor)
+    eights = [p for p in out if _bare(p) == "8"]
+    for p in out:
+        if _bare(p) != "0":
+            continue
+        cx_p = p["x"] + p["width"] // 2
+        cy_p = p["y"] + p["height"] // 2
+        for q in eights:
+            if q is p:
+                continue
+            cx_q = q["x"] + q["width"] // 2
+            cy_q = q["y"] + q["height"] // 2
+            if (abs(cy_p - cy_q) <= RULE_S_NEIGHBOR_Y_PX
+                    and abs(cx_p - cx_q) <= RULE_S_NEIGHBOR_X_PX):
+                _apply_rule_s_correction(p, "9", "0")
+                corrections += 1
+                break
+
+    return corrections
+
+
 def _strip_leading_noise_dot(p: Dict) -> bool:
     """Rule L: strip leading '.' OCR noise from './N.N' patterns.
 
@@ -1460,6 +1647,13 @@ def _try_all_rules(p: Dict, detections: List[Dict], sections: Set[str],
     k_groups, k_glyphs = split_pin_row(p, detections)
     if k_groups is not None:
         return k_groups, "K", k_glyphs
+
+    # Rule R — phase-pin prefix split: leading L1/L2/L3 (or V1/V2/V3)
+    # separated from the rest by a wide glyph gap.  Runs after K so
+    # all-pin rows ('L1 L2 L3') stay K's responsibility.
+    r_groups, r_glyphs = split_phase_pin_prefix(p, detections)
+    if r_groups is not None:
+        return r_groups, "R", r_glyphs
 
     # Rule F — pure-digit gap split (kept as fallback for ambiguous
     # all-digit cases Rule K may not catch)
@@ -1595,6 +1789,11 @@ def apply_filter(paragraphs: List[Dict], detections: List[Dict],
             known_locations,
             KNOWN_MOTOR_TERMINALS,
         )
+
+    # Rule S — single-char misreads on terminal-number rows ('&' -> '8',
+    # gated '0' -> '9').  Runs after C so any '8' produced by fuzz
+    # correction can act as a guard token for the '0' check.
+    _fuzz_single_char_misread(out)
 
     # Annotate each paragraph with text_normalized (clean, no Excel
     # escape — same as text_nospace) and text_kind classification.
