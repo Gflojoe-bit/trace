@@ -214,6 +214,24 @@ Split rules applied in order:
     was — wire tracer will anchor slightly off-center but in the
     correct neighborhood).
 
+  Rule S  FUZZ_SINGLE_CHAR_MISREAD
+    Two single-character OCR misreads that Google Vision produces on
+    terminal-numbering rows:
+      '&' -> '8'   (digit 8 read as ampersand)
+      '0' -> '9'   (digit 9 read as zero) — gated
+    Documented case: sheet 10/103 FAN CONTROLLER terminal row at
+    cy~918, where terminals 8 and 9 fail to OCR as digits.
+
+    The '&' correction is unconditional (only one bare '&' in the
+    whole corpus, the FAN CONTROLLER 8 itself).  The '0' correction
+    fires only when a same-row neighbor (within 150 px x, ±10 px y)
+    is a bare '8'/'just-corrected &'.  Without the guard, sheet
+    10/102 cy~2946 (a row of 21 bare '0' tokens — a legitimate
+    '0 AWG' wire-spec annotation) would be clobbered to '9 AWG'.
+
+    Runs after Rule C so any '8' produced by Rule C fuzz correction
+    counts as a guard token for the '0' check.
+
   Rule C  FUZZ_CORRECT_OCR_ERRORS
     After splitting, correct single-character OCR errors against
     known label sets (phases, voltage inputs, locations). A token
@@ -1411,6 +1429,94 @@ def _correct_leading_1_as_slash(p: Dict) -> bool:
     return True
 
 
+# Rule S: same-row neighbor distance for the '0' -> '9' correction.
+# The '&'/'8' guard token must lie within these tolerances to count
+# as a co-occurring misread on the same terminal row.
+RULE_S_NEIGHBOR_X_PX = 150
+RULE_S_NEIGHBOR_Y_PX = 10
+
+
+def _apply_rule_s_correction(p: Dict, new_text: str, original: str) -> None:
+    """Rewrite a single-char paragraph's text fields to `new_text`,
+    preserving any leading '*' Excel escape and the bbox.  Records the
+    correction in fuzz_corrections (matching Rule P's convention)."""
+    star = "*" if p.get("text_nospace", "").startswith("*") else ""
+    new_nospace = star + new_text
+    p["text_nospace"] = new_nospace
+    p["text_joined"] = new_nospace
+    p["words"] = [new_text]
+    p["word_count"] = 1
+    if "text_normalized" in p:
+        p["text_normalized"] = new_text
+    existing = p.get("fuzz_corrections", [])
+    existing.append({
+        "index": 0, "original": original, "corrected": new_text,
+        "rule": "S",
+    })
+    p["fuzz_corrections"] = existing
+
+
+def _fuzz_single_char_misread(out: List[Dict]) -> int:
+    """Rule S: correct two single-character OCR misreads that Google
+    Vision produces on terminal-numbering rows:
+
+      bare '&' -> '8'   (digit 8 read as ampersand)
+      bare '0' -> '9'   (digit 9 read as zero)
+
+    Documented case: sheet 10/103 FAN CONTROLLER terminal row at
+    cy~918 — terminals 1-12 are labelled across the row, but Google
+    misreads the '8' as '&' and the '9' as '0', leaving the line
+    tracer without anchors on those two positions.
+
+    Guards:
+      a) '&' -> '8'  fires unconditionally on any single-char paragraph
+         whose text_nospace is exactly '&'.  Across the full corpus
+         only ONE bare '&' exists (the FAN CONTROLLER 8 misread),
+         so blanket replacement is safe.
+      b) '0' -> '9'  fires only when a same-row neighbor (within
+         RULE_S_NEIGHBOR_X_PX horizontally and RULE_S_NEIGHBOR_Y_PX
+         vertically) is itself a bare '8' (or just-corrected '&').
+         This protects legitimate '0 AWG' wire-spec rows like sheet
+         10/102 cy~2946 (21 bare zeros, no neighboring '8' / '&'),
+         which would otherwise be clobbered.
+
+    The '&' correction runs first so that just-corrected '8's count
+    as guard tokens for the subsequent '0' -> '9' check.
+    Returns total number of corrections applied.
+    """
+    def _bare(p: Dict) -> str:
+        t = p.get("text_nospace") or ""
+        return t[1:] if t.startswith("*") else t
+
+    corrections = 0
+
+    # Pass 1: '&' -> '8' (unconditional)
+    for p in out:
+        if _bare(p) == "&":
+            _apply_rule_s_correction(p, "8", "&")
+            corrections += 1
+
+    # Pass 2: '0' -> '9' (gated on same-row '8' neighbor)
+    eights = [p for p in out if _bare(p) == "8"]
+    for p in out:
+        if _bare(p) != "0":
+            continue
+        cx_p = p["x"] + p["width"] // 2
+        cy_p = p["y"] + p["height"] // 2
+        for q in eights:
+            if q is p:
+                continue
+            cx_q = q["x"] + q["width"] // 2
+            cy_q = q["y"] + q["height"] // 2
+            if (abs(cy_p - cy_q) <= RULE_S_NEIGHBOR_Y_PX
+                    and abs(cx_p - cx_q) <= RULE_S_NEIGHBOR_X_PX):
+                _apply_rule_s_correction(p, "9", "0")
+                corrections += 1
+                break
+
+    return corrections
+
+
 def _strip_leading_noise_dot(p: Dict) -> bool:
     """Rule L: strip leading '.' OCR noise from './N.N' patterns.
 
@@ -1683,6 +1789,11 @@ def apply_filter(paragraphs: List[Dict], detections: List[Dict],
             known_locations,
             KNOWN_MOTOR_TERMINALS,
         )
+
+    # Rule S — single-char misreads on terminal-number rows ('&' -> '8',
+    # gated '0' -> '9').  Runs after C so any '8' produced by fuzz
+    # correction can act as a guard token for the '0' check.
+    _fuzz_single_char_misread(out)
 
     # Annotate each paragraph with text_normalized (clean, no Excel
     # escape — same as text_nospace) and text_kind classification.
