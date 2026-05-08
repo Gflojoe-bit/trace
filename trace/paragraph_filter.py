@@ -167,6 +167,30 @@ Split rules applied in order:
     spacing guard.  If regression catches false positives on golden
     sheets, add proximity check on top.
 
+  Rule R  SPLIT_PHASE_PIN_PREFIX
+    Google Vision sometimes glues a phase-pin label (L1/L2/L3 or
+    V1/V2/V3) to an adjacent label that happens to share its y-row.
+    Sheet 11/10 -DBK3 bottom row: 'L3 PE - busbar' arrives as one
+    paragraph with words=['L3','PE','-','busbar'].  Without splitting,
+    the L3 anchor is invisible to the shared-row guard and Rule Q
+    can't complete the row.
+
+    Fires when:
+      - words[0] matches ^[LV][1-3]$ pre-fuzz, AND
+      - words[1] is glyph-wise to the right of words[0], AND
+      - the glyph gap between words[0] and words[1] >= 30 px.
+
+    Pre-fuzz match protects compound labels like 'LZ-SPARE-HVR-GCS'
+    (10/101) where the OCR returns 'LZ' (corrected to L2 only later
+    by Rule C).  Glyph-gap threshold separates whitespace-spaced
+    tokens (51-66 px gaps observed) from hyphen-joined compounds
+    (3-11 px gaps observed).
+
+    After Rule R the bottom row of -DBK3 has L2 + L3 detected,
+    Rule Q completes the row by synthesizing L1, the shared-row
+    guard activates, and the line tracer no longer emits stray
+    horizontal seeds along the device's bottom edge.
+
   Rule N  STRIP_LEADING_I
     Google reads a thin vertical wire stroke immediately to the left
     of a label as the letter 'I' and prepends it to the label text.
@@ -869,6 +893,63 @@ def split_pin_row(para: Dict, detections: List[Dict]
     return groups, None  # signal: use standard match_words_to_groups
 
 
+# Rule R: phase-pin prefix split.  Minimum horizontal gap (in raw OCR
+# pixels) between the phase-pin glyph and the following word's glyph
+# for the split to fire.  Tight gaps (<30 px) indicate a hyphen-joined
+# compound label (e.g. 'L2-SPARE-HVR-GCS') and must NOT split; wide
+# gaps (>=30 px) indicate whitespace separation between distinct
+# tokens (sheet 11/10 -DBK3 'L3 PE - busbar' has a 51 px gap).
+PHASE_PIN_PREFIX_MIN_GAP_PX = 30
+
+
+def split_phase_pin_prefix(para: Dict, detections: List[Dict],
+                           min_gap_px: int = PHASE_PIN_PREFIX_MIN_GAP_PX
+                           ) -> Tuple[Optional[List[List[str]]],
+                                      Optional[List[List[Dict]]]]:
+    """Rule R: split a leading phase-pin token (L1/L2/L3, V1/V2/V3)
+    off the front of a paragraph when its glyph is separated from the
+    next word by a wide horizontal gap.
+
+    Target shape (sheet 11/10 -DBK3 bottom phase row):
+      Google Vision returns ['L3', 'PE', '-', 'busbar'] as one
+      paragraph because the L3 phase pin and the adjacent 'PE-busbar'
+      wire label happen to share a y-row.  Without splitting, the L3
+      anchor is invisible to the line tracer's shared-row guard and
+      to Rule Q's phase-pin row completion.
+
+    Guards (regression-safe across the corpus):
+      a) words[0] must match ^[LV][1-3]$ exactly (pre-fuzz).  Cases
+         like 'LZ-SPARE-HVR-GCS' on 10/101 are protected because the
+         OCR token 'LZ' (corrected to L2 only by Rule C, later) does
+         not match.
+      b) words[1]'s glyph must be to the RIGHT of words[0]'s glyph.
+         Filters out vertically-stacked or rotated paragraphs where
+         Google's word order does not follow x-order (e.g. 'L2 O'
+         on 11/5 and 11/6 has the 'O' glyph left of 'L2').
+      c) Glyph gap >= min_gap_px.  Tight gaps mean a hyphen-joined
+         compound label whose dashes Google split into separate
+         words (e.g. 'L2-SPARE-HVR-GCS' has 3 px gaps); wide gaps
+         mean whitespace-separated tokens.
+    """
+    words = para.get("words", [])
+    if len(words) < 2:
+        return None, None
+    if not _PHASE_PIN_RE.match(words[0]):
+        return None, None
+
+    candidates = words_inside_paragraph(detections, para)
+    g0 = next((g for g in candidates if g.get("text") == words[0]), None)
+    g1 = next((g for g in candidates if g.get("text") == words[1]), None)
+    if g0 is None or g1 is None:
+        return None, None
+
+    gap = g1["x"] - (g0["x"] + g0["width"])
+    if gap < min_gap_px:
+        return None, None
+
+    return [[words[0]], words[1:]], None
+
+
 def split_digit_groups(para: Dict, detections: List[Dict],
                        threshold: int) -> Tuple[
                            Optional[List[List[str]]], Optional[List[List[Dict]]]]:
@@ -1460,6 +1541,13 @@ def _try_all_rules(p: Dict, detections: List[Dict], sections: Set[str],
     k_groups, k_glyphs = split_pin_row(p, detections)
     if k_groups is not None:
         return k_groups, "K", k_glyphs
+
+    # Rule R — phase-pin prefix split: leading L1/L2/L3 (or V1/V2/V3)
+    # separated from the rest by a wide glyph gap.  Runs after K so
+    # all-pin rows ('L1 L2 L3') stay K's responsibility.
+    r_groups, r_glyphs = split_phase_pin_prefix(p, detections)
+    if r_groups is not None:
+        return r_groups, "R", r_glyphs
 
     # Rule F — pure-digit gap split (kept as fallback for ambiguous
     # all-digit cases Rule K may not catch)
