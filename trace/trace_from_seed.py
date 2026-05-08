@@ -59,6 +59,27 @@ LABEL_SYM_TOLERANCE = 3
 BLADE_BUMP_MIN = 5
 BLADE_DRIFT_WINDOW = 30
 BLADE_DRIFT_MIN = 3
+# A real knife-switch blade is a slanted line; locked_scan's dark_center
+# walks it gradually — sheet 10/101's real blades show drift=3 over
+# elapsed=6 steps (~0.5 px/step).  A single-step jump caused by the wire
+# entering a hollow-ring dot or terminal symbol can produce drift=10 in
+# 1 step (~10 px/step).  Cap the rate at ~6× the observed real-blade
+# rate to reject discontinuous spikes.
+BLADE_MAX_DRIFT_RATE = 3.0   # px per step
+
+# Hollow-ring dots / terminal symbols (e.g. screw terminals on sheet
+# 11/8 L3 column) have an outer ring of dark pixels with light interior.
+# is_real_dot's quadrant check correctly identifies them, but dot_val's
+# 20-px circle fill stays around 0.85-0.90 — never crossing the dot
+# handler's 0.97 threshold.  When a width bump exits inside one of
+# these symbols, locked_scan's dark_center wobbles between ring-arc
+# centroids and triggers a false drift event.
+#
+# Suppress blade firing when:
+#   (a) is_real_dot is True at the current step — already inside a dot
+#   (b) is_real_dot becomes True within BLADE_DOT_LOOKAHEAD px ahead —
+#       the trace is just entering a dot and the wobble is approach noise
+BLADE_DOT_LOOKAHEAD = 15     # px to peek ahead for real-dot signature
 
 # Coil noise filter: if we've seen multiple bumps in a short span,
 # suppress blade drift-watch — we're passing through a coil.
@@ -371,6 +392,31 @@ def locked_arm(binary, cx, cy, direction, arm_start=ARM_START, arm_end=ARM_END):
                 # Disconnected — do NOT count this pixel
     ratio = dark_count / total if total > 0 else 0.0
     return ratio, first_dark, broke
+
+
+def dot_within_reach(ch, binary, cx, cy, direction, max_dist=BLADE_DOT_LOOKAHEAD):
+    """
+    Probe ahead from (cx, cy) in `direction` and return True if a real
+    dot (passing is_real_dot's 26-px quadrant check) is found within
+    `max_dist` pixels.  Includes the current position (d=0) so a dot
+    we're already standing in counts.
+
+    Used to suppress blade detection: if a slanted-line drift signature
+    appears just as we're about to enter (or are inside) a real dot,
+    the "drift" is actually locked_scan tracking different cluster
+    centroids in the dot's pixel blob — not a real knife-switch blade.
+    """
+    H, W = binary.shape
+    dx = DIR_DX[direction]
+    dy = DIR_DY[direction]
+    for d in range(0, max_dist + 1):
+        nx = cx + dx * d
+        ny = cy + dy * d
+        if not (0 <= nx < W and 0 <= ny < H):
+            return False
+        if ch.is_real_dot(binary, nx, ny):
+            return True
+    return False
 
 
 def connected_arm_length(binary, cx, cy, direction, max_dist=60):
@@ -944,7 +990,18 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                 drift_watch = False
             elif dark_center is not None:
                 drift = abs(dark_center - drift_start_center)
-                if drift >= BLADE_DRIFT_MIN:
+                drift_rate = drift / max(elapsed, 1)
+                # Three gates against false-positive blades:
+                #   (1) drift_rate cap — real blades slope ~0.5 px/step;
+                #       hollow-ring dot wobble produces ~10 px/step spikes
+                #   (2) is_real_dot at current step — already inside a dot
+                #   (3) is_real_dot lookahead — entering a dot in the next
+                #       few steps; the "drift" is approach-noise into the
+                #       dot's pixel structure
+                if (drift >= BLADE_DRIFT_MIN
+                        and drift_rate <= BLADE_MAX_DRIFT_RATE
+                        and not ch.is_real_dot(binary, ix, iy)
+                        and not dot_within_reach(ch, binary, ix, iy, direction)):
                     events.append({
                         'type': 'blade',
                         'x': ix, 'y': iy,
