@@ -322,6 +322,12 @@ def main():
     # === TERMINAL trace ===
     term_results = []
     term_counts = {}
+    # Phase-ground terminal labels (e.g. "3P", "4P") sit on dashed
+    # ground wires by schematic convention.  The default terminal trace
+    # would die at the first 8-px dash gap.  Detect this pattern at
+    # the anchor and enable allow_dashed for those seeds only.
+    import re as _re
+    _phase_ground_re = _re.compile(r'^\d[Pp]$')
     for tm_anchor in find_anchors_by_any_regex(
             anchors, TERMINAL_TEMPLATE['label_regexes']):
         base_id = _terminal_seed_id(tm_anchor['text'])
@@ -329,9 +335,11 @@ def main():
         instance_id = (base_id if term_counts[base_id] == 1
                        else f'{base_id}__{term_counts[base_id]}')
         tpl = resolve_terminal_template(TERMINAL_TEMPLATE, tm_anchor, binary=binary, ch=ch, shared_row_ys=shared_rows)
+        is_phase_ground = bool(_phase_ground_re.match(tm_anchor['text']))
         for name, (sx, sy, sdir) in tpl['seeds'].items():
             term_results.append(trace_one(
                 binary, ch, sx, sy, sdir, f'{instance_id}_{name}',
+                allow_dashed=is_phase_ground,
                 mute_zones=mute_zones))
 
     # === PE trace ===
