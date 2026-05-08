@@ -92,6 +92,16 @@ KNIFE_SWITCH_GAP_MAX = 80
 KNIFE_SWITCH_RESUME_TOL = 10   # wire may resume up to this many px off-axis
 KNIFE_SWITCH_PERP_WIN = 10     # perpendicular tolerance when looking ahead
 
+# T-junction sustained-signal rule:
+#   Both perpendicular arms must show CONNECTED dark pixels reaching at
+#   least T_ARM_LEN_MIN px outward from the wire body, and the signal
+#   must persist for T_STREAK_MIN consecutive steps.  Forward must be
+#   dead (wire ends).  Together this rejects single-step noise spikes
+#   (label glyphs, stray dark pixels) and passthrough busbars (where
+#   fwd is alive).
+T_STREAK_MIN  = 3        # consecutive steps with both arms saturated
+T_ARM_LEN_MIN = 30       # min connected perpendicular dark from wire
+
 
 # =============================================================================
 # Locked sensor primitives
@@ -361,6 +371,35 @@ def locked_arm(binary, cx, cy, direction, arm_start=ARM_START, arm_end=ARM_END):
                 # Disconnected — do NOT count this pixel
     ratio = dark_count / total if total > 0 else 0.0
     return ratio, first_dark, broke
+
+
+def connected_arm_length(binary, cx, cy, direction, max_dist=60):
+    """
+    Walk perpendicular from the wire body at (cx, cy) outward in
+    `direction` and count CONTIGUOUS dark pixels.  The first white
+    pixel stops the count.
+
+    Unlike `locked_arm`, which samples a fixed 14-20 px range and can
+    fire on text strokes separated from the wire by white space, this
+    measures the actual extent of a perpendicular feature CONNECTED
+    to our wire.  On clean schematic prints, any 1-px gap between the
+    wire and a dark feature means that feature belongs to a different
+    structure (label, neighbor wire) — we treat it as noise.
+
+    Returns the length of the connected dark run (0 if (cx,cy) itself
+    is not dark, or if the very first step away from center is white).
+    """
+    H, W = binary.shape
+    dx = DIR_DX[direction]
+    dy = DIR_DY[direction]
+    for d in range(1, max_dist + 1):
+        nx = cx + dx * d
+        ny = cy + dy * d
+        if not (0 <= nx < W and 0 <= ny < H):
+            return d - 1
+        if binary[ny, nx] == 0:
+            return d - 1
+    return max_dist
 
 
 # =============================================================================
@@ -709,6 +748,12 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
     in_switch = False
     switch_exit_xy = None     # (x, y) of the wire resumption on the other side
 
+    # Sustained-T accumulator: counts consecutive steps where both
+    # perpendicular sides have CONNECTED dark runs reaching at least
+    # T_ARM_LEN_MIN px from the wire.  Reset to 0 on any step that
+    # doesn't satisfy the connectivity threshold.
+    both_arm_streak = 0
+
     last_pos = (-1, -1)
     stall_count = 0
     for step in range(50000):
@@ -768,6 +813,29 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
         circle = ch.circle_fill(binary, ix, iy)
 
         all_paths[-1].append((ix, iy))
+
+        # === T-JUNCTION SUSTAINED-SIGNAL ACCUMULATOR ===
+        # Build evidence for both perpendicular sides being CONNECTED to a
+        # busbar.  Single-step noise spikes (text glyphs, stray dark pixels
+        # at d=14-20) cannot accumulate because connected_arm_length
+        # returns 0 for any feature separated from the wire by white space.
+        # The streak resets the moment connectivity drops, so 3+ consecutive
+        # connected steps is the unique signature of a fat busbar crossing.
+        #
+        # The streak is only USED as a T_terminate trigger inside the dot
+        # handler below — that way a real dot must also be confirmed by
+        # is_real_dot before terminating.  Passthrough busbars never fire
+        # because their fwd sensor stays alive (wire continues through).
+        if (left_arm >= 0.4 and right_arm >= 0.4
+                and not in_fuse and not in_switch and not muted):
+            l_len = connected_arm_length(binary, ix, iy, p1, max_dist=60)
+            r_len = connected_arm_length(binary, ix, iy, p2, max_dist=60)
+            if l_len >= T_ARM_LEN_MIN and r_len >= T_ARM_LEN_MIN:
+                both_arm_streak += 1
+            else:
+                both_arm_streak = 0
+        else:
+            both_arm_streak = 0
 
         # === FUSE PASS-THROUGH ===
         # Locked sensor lost the wire AND wider scan reveals a fuse-body
@@ -1022,6 +1090,20 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                             'label': f'{label}->{arm_dir}',
                         })
                         events.append({'type': 'branch', 'dir': arm_dir, 'step': step})
+            # T-junction terminus check: AT a confirmed dot, if both
+            # perpendicular sides have shown sustained connected busbar
+            # signal AND the forward sensor is dead (no wire continues
+            # past the dot), the wire ends here.  is_real_dot already
+            # gated this block, so labels and crossings can't reach it.
+            # The streak (incremented at the top of every step) ensures
+            # the busbar crossing was real, not a single-pixel noise spike.
+            if both_arm_streak >= T_STREAK_MIN and fwd < 0.4:
+                events.append({
+                    'type': 'T_terminate', 'x': ix, 'y': iy, 'step': step,
+                    'reason': 'dot_with_sustained_arms_no_fwd',
+                    'streak': both_arm_streak,
+                })
+                break
             x += slope; x += dx_s; y += dy_s
             continue
         else:

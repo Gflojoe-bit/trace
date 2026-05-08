@@ -152,12 +152,14 @@ MSP_FAMILY = {
     ],
 }
 
-# DBK family: harmonic suppressor / distribution block.  Three phase
-# inputs at top, outputs at bottom (geometry varies by variant).
+# DBK family: harmonic suppressor / distribution block.  Phase pins on
+# top, more on bottom — exact geometry varies by variant.
 # Verified on:
-#   sheet 11/1   -DBK1  (9-pin: 3 in + 6 out, splits) → dbk_9pin
-#   sheet 11/7   -DBK1  (6-pin: 3 in + 3 out, no splits, more vertically
-#                        extended body)               → dbk_6pin_compressed
+#   sheet 11/1   -DBK1  (9-pin:  3 in + 6 out paired, wide spacing)  → dbk_9pin
+#   sheet 11/7   -DBK1  (6-pin:  3 in + 3 out, compressed spacing)   → dbk_6pin_compressed
+#   sheet 11/10  -DBK1  (6-pin:  3 in + 3 out, wide spacing)         → dbk_6pin_wide
+#   sheet 11/10  -DBK2  (9-pin:  6 in paired + 3 out, FLIPPED)       → dbk_9pin_flipped
+#   sheet 11/10  -DBK3  (6-pin:  3 in + 3 out, compressed spacing)   → dbk_6pin_compressed
 DBK_FAMILY = {
     'label_regex': r'^-DBK[0-9]+[A-Z]?$',
     'variants': [
@@ -190,6 +192,42 @@ DBK_FAMILY = {
                 'L1_bot': (184, +120, 'down'),
                 'L2_bot': (316, +120, 'down'),
                 'L3_bot': (447, +120, 'down'),
+            },
+        },
+        {
+            # Sheet 11/10 -DBK1 is a 6-pin (3 in + 3 out) device but
+            # uses the WIDE phase spacing (~197 px) of dbk_9pin instead
+            # of dbk_6pin_compressed's tighter 132 px.  Same outline
+            # height as dbk_9pin.  Pin offsets calibrated from probes
+            # at sheet 11/10 cx=599, cy=1405.
+            'name': 'dbk_6pin_wide',
+            'seeds': {
+                'L1_top': (183,    0, 'up'),
+                'L2_top': (382,   +1, 'up'),
+                'L3_top': (545,   +1, 'up'),
+                'L1_bot': (183, +130, 'down'),
+                'L2_bot': (382, +130, 'down'),
+                'L3_bot': (545, +130, 'down'),
+            },
+        },
+        {
+            # Sheet 11/10 -DBK2 has paired inputs on TOP (2 per phase,
+            # 6 wires total) and combined outputs on BOTTOM (3 wires,
+            # one per phase) — exactly flipped from dbk_9pin's 3-top
+            # / 6-bot layout.  Each input pair is ~67 px apart, the
+            # left of the pair aligns with the bottom output column.
+            # Pin offsets calibrated at sheet 11/10 cx=595, cy=1045.
+            'name': 'dbk_9pin_flipped',
+            'seeds': {
+                'L1_top_a': (187,    0, 'up'),
+                'L1_top_b': (254,    0, 'up'),
+                'L2_top_a': (386,   +1, 'up'),
+                'L2_top_b': (451,   +1, 'up'),
+                'L3_top_a': (549,   +1, 'up'),
+                'L3_top_b': (616,   +1, 'up'),
+                'L1_bot':   (187, +130, 'down'),
+                'L2_bot':   (386, +130, 'down'),
+                'L3_bot':   (549, +130, 'down'),
             },
         },
     ],
@@ -608,6 +646,42 @@ def resolve_family_template(family, anchor, binary,
 
     best_ratio = -1.0
     best_avg_dist = float('inf')
+
+    def _on_narrow_vertical_wire(b, x, y, max_width=20, min_height=20):
+        """True if (x,y) is on a narrow column that extends vertically
+        for at least `min_height` rows.  Wide bodies and short label
+        glyphs are rejected.  This filters out false positives where
+        a variant's pin prediction lands on a device-body outline or
+        text glyph (wide horizontal mass) instead of a real wire."""
+        H, W = b.shape
+        if not (0 <= y < H and 0 <= x < W):
+            return False
+        if not b[y, x]:
+            return False
+        # Find cluster width at row y
+        lo = x
+        while lo > 0 and b[y, lo - 1]:
+            lo -= 1
+        hi = x
+        while hi < W - 1 and b[y, hi + 1]:
+            hi += 1
+        if hi - lo + 1 > max_width:
+            return False
+        # Verify cluster persists vertically (a real wire extends for
+        # tens to hundreds of rows; a glyph fragment doesn't).
+        cnt = 1
+        for dy in range(1, min_height + 5):
+            if y - dy >= 0 and b[y - dy, x]:
+                cnt += 1
+            else:
+                break
+        for dy in range(1, min_height + 5):
+            if y + dy < H and b[y + dy, x]:
+                cnt += 1
+            else:
+                break
+        return cnt >= min_height
+
     for variant in family['variants']:
         snapped = {}
         hits = 0
@@ -618,7 +692,13 @@ def resolve_family_template(family, anchor, binary,
                                        max_scan=forward_reach,
                                        perp_scan=snap_radius)
             snapped[pin] = (nx, ny, d)
-            if _hit(binary, nx, ny):
+            # A pin counts as a real hit only when the snapped position
+            # is on a narrow VERTICAL wire (cluster ≤ 8 px wide and
+            # extending ≥ 20 px tall).  This filters out hits that
+            # land on label-glyph fragments or device-body outline
+            # bars — those satisfy _hit but would dead-end the trace
+            # immediately.
+            if _on_narrow_vertical_wire(binary, nx, ny):
                 hits += 1
                 total_hit_dist += ((nx - sx) ** 2 + (ny - sy) ** 2) ** 0.5
         n = len(variant['seeds'])
