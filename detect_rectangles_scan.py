@@ -75,7 +75,28 @@ MIN_DIM         = 85  # smallest rectangle side
 SIDE_BAND       = 8   # perp tolerance for binding a line to a side
 MAX_INTRA_GAP   = 600 # in-bbox gap-fill: merge two same-edge fragments inside
                       # a candidate rectangle if the end-to-start gap <= this
-SIDE_COVERAGE   = None  # TBD — set after seeing first runs
+SIDE_COVERAGE   = None  # legacy threshold for min-of-4 merged-line coverage
+
+# ---- strict mode (--strict CLI flag) ----
+# Two extra rules layered on Method B output to drop row/col-mergers and
+# outer-hulls that span across an interior divider line.  Designed to leave
+# "atomic cells + clean outer rects" — see DBK1 case on sheet 11_10.
+STRICT_SIDE_COVERAGE       = 0.85  # raw-ink coverage threshold per side
+STRICT_MIN_STRONG_SIDES    = 3     # of 4 sides — allows 1 weak side (wires
+                                   # entering through one edge of a real rect)
+STRICT_RAW_INTRA_GAP       = 30    # match GAP_BRIDGE: dash-bridge tolerant,
+                                   # but real ~200 px gaps stay broken
+STRICT_INTERIOR_SPAN_FRAC  = 0.90  # an interior parallel line that covers
+                                   # >= this much of the rect's perp dim
+                                   # marks the rect as a merger/hull → drop.
+                                   # 0.90 keeps real cabinets with partial
+                                   # dividers (e.g. terminals breaking the
+                                   # divider — sheet 11_10 rect #43 has an
+                                   # interior H spanning 85.1% of width)
+                                   # while still dropping clean atomic-cell
+                                   # unions (interior typically 100% spanning).
+STRICT_INTERIOR_EDGE_TOL   = 25    # ignore lines within this px of a side
+                                   # (those ARE the side, not interior)
 
 
 # ---------------- masking ----------------
@@ -516,13 +537,79 @@ def passes_threshold(cov):
     return min(cov.values()) >= SIDE_COVERAGE
 
 
+def find_interior_full_span(bbox, h_lines, v_lines,
+                             span_frac=STRICT_INTERIOR_SPAN_FRAC,
+                             edge_tol=STRICT_INTERIOR_EDGE_TOL):
+    """Return ('V'|'H', position, coverage) of the first interior parallel
+    line that fully spans the rectangle's perpendicular dimension, else None.
+
+    Used by strict mode to drop row/col-mergers and outer hulls that contain
+    a divider — the divider's presence means this rect is just N adjacent
+    atomic cells reported as one larger rect.
+    """
+    x0, y0, x1, y1 = bbox
+    side_y = max(1, y1 - y0)
+    side_x = max(1, x1 - x0)
+    for (vx, vy0, vy1) in v_lines:
+        if vx <= x0 + edge_tol or vx >= x1 - edge_tol:
+            continue
+        cy0 = max(vy0, y0)
+        cy1 = min(vy1, y1)
+        if cy1 <= cy0:
+            continue
+        cov = (cy1 - cy0) / side_y
+        if cov >= span_frac:
+            return ('V', int(vx), round(cov, 3))
+    for (hx0, hx1, hy) in h_lines:
+        if hy <= y0 + edge_tol or hy >= y1 - edge_tol:
+            continue
+        cx0 = max(hx0, x0)
+        cx1 = min(hx1, x1)
+        if cx1 <= cx0:
+            continue
+        cov = (cx1 - cx0) / side_x
+        if cov >= span_frac:
+            return ('H', int(hy), round(cov, 3))
+    return None
+
+
+def measure_rect_raw(bbox, h_raw, v_raw,
+                      intra_gap=STRICT_RAW_INTRA_GAP):
+    """Same shape as measure_rect, but uses raw (unmerged) lines + a small
+    intra-gap (dash-bridge tolerant only). Distinguishes real-ink rects from
+    merged-across-gap phantoms.
+    """
+    cov = {}
+    for s in ('top', 'bot'):
+        c, _ = best_single_line_cov(h_raw, s, bbox, intra_gap=intra_gap)
+        cov[s] = c
+    for s in ('left', 'right'):
+        c, _ = best_single_line_cov(v_raw, s, bbox, intra_gap=intra_gap)
+        cov[s] = c
+    return cov
+
+
+def passes_strict(raw_cov, interior):
+    """Strict acceptance: ≥ STRICT_MIN_STRONG_SIDES sides at >= STRICT_SIDE_COVERAGE
+    AND no interior parallel line that splits the rectangle.
+    """
+    strong = sum(1 for v in raw_cov.values() if v >= STRICT_SIDE_COVERAGE)
+    return strong >= STRICT_MIN_STRONG_SIDES and interior is None
+
+
 # ---------------- rectangle assembly (H x V grid intersection) ----------------
 
-def enumerate_rectangles(h_lines, v_lines):
+def enumerate_rectangles(h_lines, v_lines, h_raw=None, v_raw=None,
+                         strict=False):
     """Direct H x V grid: pair every (h_top, h_bot) with every (v_left, v_right)
     that span both ys, accept if 4 corners agree within CORNER_TOL.
 
     Lines: h is (x0, x1, y), v is (x, y0, y1).
+
+    When `strict=True` and raw lines are provided, additionally compute
+    raw-coverage and interior-line metrics, and use passes_strict() instead
+    of passes_threshold() to set `accepted`. Both metrics are written to the
+    output regardless, for inspection.
     """
     h_sorted = sorted(h_lines, key=lambda l: l[2])  # by y
     v_sorted = sorted(v_lines, key=lambda l: l[0])  # by x
@@ -572,13 +659,27 @@ def enumerate_rectangles(h_lines, v_lines):
                         continue
                     seen.add(bbox_key)
                     cov, gap = measure_rect(bbox_key, h_lines, v_lines)
-                    accepted = passes_threshold(cov)
-                    rects.append({
+                    rec = {
                         'bbox': [int(lx), int(ya), int(rx), int(yb)],
                         'coverage': {k: round(v, 3) for k, v in cov.items()},
                         'biggest_gap': {k: int(v) for k, v in gap.items()},
-                        'accepted': accepted,
-                    })
+                    }
+                    if h_raw is not None and v_raw is not None:
+                        raw_cov = measure_rect_raw(bbox_key, h_raw, v_raw)
+                        interior = find_interior_full_span(
+                            bbox_key, h_raw, v_raw)
+                        rec['raw_coverage'] = {k: round(v, 3)
+                                                for k, v in raw_cov.items()}
+                        rec['interior'] = (
+                            {'axis': interior[0], 'pos': interior[1],
+                             'span': interior[2]}
+                            if interior else None)
+                        rec['accepted'] = (passes_strict(raw_cov, interior)
+                                            if strict
+                                            else passes_threshold(cov))
+                    else:
+                        rec['accepted'] = passes_threshold(cov)
+                    rects.append(rec)
     return rects
 
 
@@ -602,6 +703,11 @@ def main():
     ap.add_argument('--page-json', required=True,
                     help='10_page_N_schematic.json — detections[] + paragraphs[]')
     ap.add_argument('--outdir', required=True)
+    ap.add_argument('--strict', action='store_true',
+                    help='Apply 3-of-4 raw-coverage + no-interior-line rule '
+                         'on top of Method B. Drops row/col-mergers and outer '
+                         'hulls that contain a divider, leaving atomic cells '
+                         'and clean outer rects.')
     args = ap.parse_args()
 
     img = cv2.imread(args.image)
@@ -622,9 +728,13 @@ def main():
     print(f'After global gap merge ({MAX_INTRA_GAP} px): '
           f'{len(h_lines)} H, {len(v_lines)} V')
 
-    rects = enumerate_rectangles(h_lines, v_lines)
+    rects = enumerate_rectangles(h_lines, v_lines,
+                                  h_raw=h_lines_raw, v_raw=v_lines_raw,
+                                  strict=args.strict)
     accepted_count = sum(1 for r in rects if r['accepted'])
-    print(f'Rectangles: {len(rects)} (accepted: {accepted_count})')
+    mode = 'strict' if args.strict else 'legacy'
+    print(f'Rectangles ({mode}): {len(rects)} '
+          f'(accepted: {accepted_count})')
     for i, r in enumerate(rects):
         flag = 'OK' if r['accepted'] else '  '
         print(f'  {flag} #{i+1} {r["bbox"]} cov={r["coverage"]} '
