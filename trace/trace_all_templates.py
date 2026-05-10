@@ -114,17 +114,43 @@ def _trace_untraced_branches(primary_results, binary, ch, mute_zones,
                    and abs(py - dy) > row_col_tol) >= row_col_min_neighbors
 
     def _covered(bx, by, bdir):
-        """Branch direction is covered if some primary path extends in
-        that direction from near the branch position by min_follow px."""
+        """Branch direction is COVERED if some primary path actually
+        WALKED in that direction across the band — not just crossed
+        through it at a single point.
+
+        Earlier version checked any point within perp_tol AND beyond
+        min_follow.  That false-fired on perpendicular traces that
+        happen to have one path point in the band (e.g. a vertical
+        trace passing through y=2133 at x=981 made horizontal cross-
+        links from (914, 2133) appear "covered").
+
+        Corrected: require the path to have band points starting near
+        the seed (within ±5 px) AND extending by min_follow in the
+        target direction.  That is the signature of a path that
+        actually followed the wire in the seed's direction.
+        """
         dx, dy = DDX[bdir], DDY[bdir]
-        if dx != 0:
-            for px, py in all_points:
-                if abs(py - by) > perp_tol: continue
-                if (px - bx) * dx >= min_follow: return True
-        else:
-            for px, py in all_points:
-                if abs(px - bx) > perp_tol: continue
-                if (py - by) * dy >= min_follow: return True
+        START_TOL = 5
+        for r in primary_results:
+            for sp in r['paths']:
+                if dx != 0:  # horizontal
+                    band_xs = [p[0] for p in sp if abs(p[1] - by) <= perp_tol]
+                    if len(band_xs) < 2: continue
+                    if dx > 0:
+                        if max(band_xs) - bx >= min_follow and min(band_xs) <= bx + START_TOL:
+                            return True
+                    else:
+                        if bx - min(band_xs) >= min_follow and max(band_xs) >= bx - START_TOL:
+                            return True
+                else:  # vertical
+                    band_ys = [p[1] for p in sp if abs(p[0] - bx) <= perp_tol]
+                    if len(band_ys) < 2: continue
+                    if dy > 0:
+                        if max(band_ys) - by >= min_follow and min(band_ys) <= by + START_TOL:
+                            return True
+                    else:
+                        if by - min(band_ys) >= min_follow and max(band_ys) >= by - START_TOL:
+                            return True
         return False
 
     def _wire_extent(bx, by, bdir, max_dist=300):
