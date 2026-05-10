@@ -38,5 +38,30 @@
     "pdf": "schematics/electrical/11.pdf",
     "page": 5,
     "note": "sparse / no buses (no-op regression)"
+  },
+  "11_sheet_6": {
+    "pdf": "schematics/electrical/11.pdf",
+    "page": 6,
+    "note": "sparse / no buses"
+  },
+  "11_sheet_7": {
+    "pdf": "schematics/electrical/11.pdf",
+    "page": 7,
+    "note": "cb_2pole_with_aux + dbk_6pin_compressed variants"
+  },
+  "11_sheet_8": {
+    "pdf": "schematics/electrical/11.pdf",
+    "page": 8,
+    "note": "CONT family + msp_10pin_wide_label"
+  },
+  "11_sheet_9": {
+    "pdf": "schematics/electrical/11.pdf",
+    "page": 9,
+    "note": "small/sparse, exercise hollow-ring dots"
+  },
+  "11_sheet_10": {
+    "pdf": "schematics/electrical/11.pdf",
+    "page": 10,
+    "note": "CB7/CB8 cluster + dense busbar \u2014 exercises --strict rect filter"
   }
 }
