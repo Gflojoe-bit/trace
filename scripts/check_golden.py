@@ -135,6 +135,7 @@ def regenerate(sheet_id: str, pdf: str, page: int, skip_pipeline: bool) -> Path 
         '--segments-json', str(outdir / 'segments.json'),
         '--page-json',     str(page_json_path),
         '--outdir',        str(outdir),
+        '--strict',  # drop row/col-mergers + divider-containing outer hulls
     ], cwd=REPO)
     if rc != 0:
         return None
