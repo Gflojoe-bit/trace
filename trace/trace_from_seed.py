@@ -709,7 +709,8 @@ def follow_diagonal(binary, ix, iy, direction):
 # =============================================================================
 
 def trace_slope(binary, start_x, start_y, direction, ch, label='',
-                allow_dashed=False, short_arm=False, mute_zones=None):
+                allow_dashed=False, short_arm=False, mute_zones=None,
+                max_steps=50000):
     """
     Slope-locked trace using locked_scan/locked_arm sensors.
     Returns (paths, events, branches).
@@ -847,7 +848,7 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
 
     last_pos = (-1, -1)
     stall_count = 0
-    for step in range(50000):
+    for step in range(max_steps):
         ix, iy = int(round(x)), int(round(y))
         # Stall detection (safety)
         if (ix, iy) == last_pos:

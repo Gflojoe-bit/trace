@@ -7,6 +7,7 @@ for dashed-line traces. PB seeds will currently dead-end at the dashed
 ground wire — that's expected and what we want to see.
 """
 import cv2
+import numpy as np
 import argparse
 import json
 import re
@@ -67,8 +68,145 @@ CT_COLORS = {
 BRANCH_COLOR = (0, 255, 255)
 
 
+def _trace_untraced_branches(primary_results, binary, ch, mute_zones,
+                             perp_tol=6, min_follow=30, min_wire_len=30,
+                             row_col_tol=8, row_col_min_neighbors=2):
+    """Pass-2 tracer: treat each detected dot as a candidate seed (like
+    a terminal template), generate 4-direction candidates, apply the
+    same terminal/xref rules:
+      - Shared-row suppression: dot in a row of dots → no left/right
+      - Shared-column suppression: dot in a column of dots → no up/down
+      - Snap-seed-to-wire: place each candidate on a real narrow wire
+      - Coverage check: drop candidates already covered by primary path
+      - Lasso safety net: drop traces with > 5 corners
+
+    Catches busbar branches off isolated dots that no primary seed
+    ever followed.
+    """
+    from templates import snap_seed_to_wire
+    H, W = binary.shape
+
+    # Index all primary path points (cell-binned for fast proximity check)
+    all_points = [(p[0], p[1])
+                  for r in primary_results
+                  for sp in r['paths']
+                  for p in sp]
+
+    # Collect ALL unique dot positions across primary traces.
+    dots_list = sorted({(ev['x'], ev['y'])
+                        for r in primary_results
+                        for ev in r['events']
+                        if ev.get('type') == 'dot'})
+
+    DDX = {'up': 0, 'down': 0, 'left': -1, 'right': 1}
+    DDY = {'up': -1, 'down': 1, 'left': 0, 'right': 0}
+
+    def _shared_row(dx, dy):
+        """At least row_col_min_neighbors other dots within row_col_tol of y=dy."""
+        return sum(1 for px, py in dots_list
+                   if abs(py - dy) <= row_col_tol
+                   and abs(px - dx) > row_col_tol) >= row_col_min_neighbors
+
+    def _shared_col(dx, dy):
+        """At least row_col_min_neighbors other dots within row_col_tol of x=dx."""
+        return sum(1 for px, py in dots_list
+                   if abs(px - dx) <= row_col_tol
+                   and abs(py - dy) > row_col_tol) >= row_col_min_neighbors
+
+    def _covered(bx, by, bdir):
+        """Branch direction is covered if some primary path extends in
+        that direction from near the branch position by min_follow px."""
+        dx, dy = DDX[bdir], DDY[bdir]
+        if dx != 0:
+            for px, py in all_points:
+                if abs(py - by) > perp_tol: continue
+                if (px - bx) * dx >= min_follow: return True
+        else:
+            for px, py in all_points:
+                if abs(px - bx) > perp_tol: continue
+                if (py - by) * dy >= min_follow: return True
+        return False
+
+    def _wire_extent(bx, by, bdir, max_dist=300):
+        dx, dy = DDX[bdir], DDY[bdir]
+        last_dark = 0
+        for d_ in range(1, max_dist + 1):
+            nx, ny = bx + dx * d_, by + dy * d_
+            if not (0 <= nx < W and 0 <= ny < H): break
+            if dy != 0:
+                lo, hi = max(0, nx - 3), min(W, nx + 4)
+                dark = bool(np.any(binary[ny, lo:hi] > 0))
+            else:
+                lo, hi = max(0, ny - 3), min(H, ny + 4)
+                dark = bool(np.any(binary[lo:hi, nx] > 0))
+            if dark: last_dark = d_
+            elif d_ - last_dark > 8: break
+        return last_dark
+
+    # For each dot, generate 4-direction candidates with terminal rules
+    DOT_EDGE_PX = 12  # offset from dot center where seed sits
+    candidates = []
+    skipped_shared = 0
+    skipped_covered = 0
+    skipped_short = 0
+
+    for dx, dy in dots_list:
+        in_row = _shared_row(dx, dy)
+        in_col = _shared_col(dx, dy)
+        for sdir in ('up', 'down', 'left', 'right'):
+            # Apply shared-row/col suppression (mirrors TERMINAL template)
+            if sdir in ('left', 'right') and in_row:
+                skipped_shared += 1
+                continue  # walking along the row would lasso/duplicate
+            if sdir in ('up', 'down') and in_col:
+                skipped_shared += 1
+                continue
+            # Seed position: just outside dot edge in this direction
+            sx = dx + DDX[sdir] * DOT_EDGE_PX
+            sy = dy + DDY[sdir] * DOT_EDGE_PX
+            # Snap to actual wire (terminal-style)
+            snapped = snap_seed_to_wire(binary, sx, sy, sdir)
+            sx2, sy2 = snapped[0], snapped[1]
+            # Drop if no wire of meaningful length in this direction
+            ext = _wire_extent(sx2, sy2, sdir)
+            if ext < min_wire_len:
+                skipped_short += 1
+                continue
+            # Drop if a primary trace already covers this direction
+            if _covered(sx2, sy2, sdir):
+                skipped_covered += 1
+                continue
+            candidates.append((sx2, sy2, sdir,
+                               f"P2_dot_{dx}_{dy}_{sdir}"))
+
+    # Dedupe by (binned position, dir)
+    seen = set(); new_seeds = []
+    for sx, sy, sdir, lbl in candidates:
+        key = (sx // 8, sy // 8, sdir)
+        if key in seen: continue
+        seen.add(key)
+        new_seeds.append((sx, sy, sdir, lbl))
+
+    print(f'\n[Pass 2] dots={len(dots_list)} '
+          f'skipped(shared/cov/short)={skipped_shared}/{skipped_covered}/{skipped_short} '
+          f'candidates={len(new_seeds)}')
+
+    pass2_results = []
+    LASSO_CORNER_LIMIT = 5
+    for sx, sy, sdir, lbl in new_seeds:
+        r = trace_one(
+            binary, ch, sx, sy, sdir, lbl, mute_zones=mute_zones)
+        n_corners = sum(1 for e in r['events'] if e.get('type') == 'corner')
+        if n_corners > LASSO_CORNER_LIMIT:
+            print(f'  [Pass 2] discarded {lbl} ({n_corners} corners — lassoed)')
+            continue
+        pass2_results.append(r)
+    return pass2_results
+
+
 def trace_one(binary, ch, sx, sy, sdir, label,
-              allow_dashed=False, short_arm=False, mute_zones=None):
+              allow_dashed=False, short_arm=False, mute_zones=None,
+              max_steps=50000):
     H, W = binary.shape
     if not (0 <= sx < W and 0 <= sy < H):
         # Seed landed outside the image — likely a label near a crop edge.
@@ -84,7 +222,7 @@ def trace_one(binary, ch, sx, sy, sdir, label,
     paths, events, branches = trace_slope(
         binary, cx, cy, sdir, ch, label,
         allow_dashed=allow_dashed, short_arm=short_arm,
-        mute_zones=mute_zones)
+        mute_zones=mute_zones, max_steps=max_steps)
     return {
         'label': label,
         'seed':  (cx, cy),
@@ -420,6 +558,22 @@ def main():
     print_summary('PE-wire-label template', pew_results)
     print_summary('CT template', ct_results)
 
+    # === Pass 2: trace untraced branches ===
+    # Primary seeds record `branch` events at every dot they pass.  Each
+    # branch points at a perpendicular wire that ideally another seed
+    # walks.  When no other seed lands on that wire (e.g. busbar branches
+    # leading to label-only positions), it stays unfollowed.  Pass 2
+    # generates new seeds at every untraced branch position and runs
+    # them.  Cheap (~10 ms diagnostic + 50-200 ms per follow-up trace),
+    # most sheets generate 0-3 follow-ups.
+    primary_results = (cb_results + msp_results + dbk_results + mov_results
+                       + cont_results + pb_results + xref_results
+                       + term_results + pe_results + busbar_results
+                       + pew_results + ct_results)
+    pass2_results = _trace_untraced_branches(
+        primary_results, binary, ch, mute_zones)
+    print_summary('PASS 2 (branch follow-up)', pass2_results)
+
     # === Render combined visualization ===
     vis = img.copy()
     for r in cb_results:
@@ -492,6 +646,9 @@ def main():
         kind = r['label'].split('_')[-1]
         color = CT_COLORS.get(kind, (200, 200, 200))
         draw_result(vis, r, color, 3)
+    # Pass-2 follow-up traces — distinct color so they're visible
+    for r in pass2_results:
+        draw_result(vis, r, (255, 255, 255), 2)  # white
 
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(args.output, vis)
@@ -511,6 +668,7 @@ def main():
         for r in busbar_results:  segments.append(result_to_segment(r, 'PE_BUSBAR'))
         for r in pew_results:     segments.append(result_to_segment(r, 'PE_WIRE_LABEL'))
         for r in ct_results:      segments.append(result_to_segment(r, 'CT'))
+        for r in pass2_results:   segments.append(result_to_segment(r, 'PASS2_BRANCH'))
         out_path = Path(args.segments_json)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         with open(out_path, 'w') as f:
