@@ -1,5 +1,47 @@
 # Golden regression set — notes & known drift
 
+## 2026-05-10 — 13-sheet consolidated baseline (pass-2 + --strict, all PASS)
+
+User reviewed all 13 sheets visually and confirmed correctness. Two
+major code changes converge in this checkpoint:
+
+1. **Pass-2 dot-driven branch tracing** (commits `f57cc00` + `73de4b7`)
+   — after the primary trace pass, every detected dot becomes a
+   candidate seed in 4 directions. The same TERMINAL rules apply
+   (shared-row suppression, snap-to-wire, coverage check). Catches
+   cross-link wires and missed dot-to-dot connections.
+2. **Scan detector `--strict` mode** (commit `864b512`) — drops
+   row/col-mergers and outer hulls that contain an interior divider
+   line. `check_golden.py` now invokes `detect_rectangles_scan.py`
+   with `--strict` by default. Sheet 11/10 dropped from 49 rects
+   (over-firing) to 13.
+
+`golden/manifest.json` now lists **13 sheets** (8 originals + 11/6,
+11/7, 11/8, 11/9, 11/10 added at this checkpoint). All 13 PASS.
+
+### Combined per-sheet effects
+
+| Sheet | paragraphs | segments | nets | buses | dots | rectangles |
+|---|---|---|---|---|---|---|
+| 10/101 | 169 | 126 | 71 | 1 | 22 | 6 |
+| 10/102 | 216 | 197 | 91 | 18 | 54 | 7 |
+| 10/103 | 111 | 94 | 53 | 0 | 26 | 4 |
+| 11/1 | 178 | 195 | 111 | 5 | 23 | 4 |
+| 11/2 | 183 | 195 | 108 | 5 | 23 | 4 |
+| 11/3 | 71 | 92 | 61 | 0 | 3 | 5 |
+| 11/4 | 70 | 92 | 62 | 0 | 3 | 5 |
+| 11/5 | 61 | 88 | 53 | 0 | 11 | 0 |
+| 11/6 | 62 | 88 | 53 | 0 | 11 | 0 |
+| 11/7 | 174 | 254 | 177 | 0 | 17 | 9 |
+| 11/8 | 144 | 234 | 147 | 0 | 23 | 0 |
+| 11/9 | 74 | 102 | 67 | 0 | 9 | 0 |
+| 11/10 | 136 | 215 | 98 | 0 | 39 | 13 |
+
+This is the new reference baseline before expanding to additional
+sheets in section 11 (and beyond).
+
+---
+
 ## Re-baseline `rectangles` counts after rectangle-finder tuning
 
 The `rectangles` count in each `counts.json` was captured during the
