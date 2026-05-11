@@ -595,8 +595,12 @@ DEVICE_FAMILIES = ("PB", "CB", "MSP", "CONT", "DBK")
 _FAMILY_ALT = "|".join(
     "".join(f"[{c}{c.lower()}]" for c in fam) for fam in DEVICE_FAMILIES
 )
+# Cabinet modifier accepts 1+ uppercase letters followed by 1+ digits.
+# Covers '+E13', '+E20' (1 letter) and '+TEC1', '+OPC1' (multi-letter
+# location prefixes from the glossary).  Cabinet stays uppercase since
+# '+E13' / '+TEC1' are the glossary canonical forms.
 DEVICE_CABINET_GLUE_RE = re.compile(
-    rf"^(-(?:{_FAMILY_ALT})\d+[A-Za-z]?)(\+[A-Z]\d+)$"
+    rf"^(-(?:{_FAMILY_ALT})\d+[A-Za-z]?)(\+[A-Z]+\d+)$"
 )
 DEVICE_2LINE_HEIGHT_PX = 60
 
