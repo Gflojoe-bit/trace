@@ -545,6 +545,71 @@ DIAG_MAX_WALK = 120      # how far to walk along the diagonal once found
 DIAG_SEARCH_RADIUS = 20  # per-row/col lateral search window
 DIAG_BAR_LEN = 40        # a row/col this many dark px wide counts as a bus
 
+# Kink-junction dot emission (used when a vertical trace T_terminates
+# against a horizontal busbar with substantial extent on both sides —
+# the wire-to-bus joint is a 3-way junction, recorded as a dot so
+# pass-2 can seed perpendicular traces from it).
+KINK_BUS_MIN_EXT = 100   # min dark px on EACH side at the bus row
+KINK_BUS_MAX_GAP = 30    # px of light allowed within the extent walk
+                          # (skips the wire-column gap at the kink)
+KINK_BUS_SCAN = 200      # max px to scan in each direction
+KINK_BUS_ROW_SEARCH = 3   # ± rows from current iy to find the bus body
+                          # (trace often stops at antialiased edge)
+
+
+def kink_bus_extent(binary, cx, cy, dx_dir, max_dist=KINK_BUS_SCAN,
+                    max_gap=KINK_BUS_MAX_GAP):
+    """Count dark pixels in row cy walking dx_dir, allowing brief light
+    gaps up to max_gap (skips the wire-column gap at a kink).  Returns
+    the contiguous dark count up to the first sustained gap.
+    """
+    H, W = binary.shape
+    if not (0 <= cy < H):
+        return 0
+    cnt = 0
+    gap = 0
+    for d in range(1, max_dist + 1):
+        nx = cx + dx_dir * d
+        if not (0 <= nx < W):
+            break
+        if binary[cy, nx]:
+            cnt += 1
+            gap = 0
+        else:
+            gap += 1
+            if gap > max_gap:
+                break
+    return cnt
+
+
+def find_kink_bus_row(binary, ix, iy, orient,
+                      row_search=KINK_BUS_ROW_SEARCH):
+    """When a vertical trace stops near a horizontal bus, the threshold-
+    binary's actual dark rows may be 1-3 px away from the trace's iy
+    (the trace often halts at the antialiased edge).  Scan ±row_search
+    rows perpendicular to the trace, return (bus_iy, l_ext, r_ext) for
+    the row with the largest combined extent — that's the bus body.
+    Only operates for vertical traces (orient == 'V').  Returns None
+    if no row qualifies (l_ext + r_ext == 0 everywhere).
+    """
+    if orient != 'V':
+        return None
+    H, W = binary.shape
+    best = None
+    best_sum = -1
+    for dyo in (0, 1, -1, 2, -2, 3, -3):
+        yy = iy + dyo
+        if not (0 <= yy < H):
+            continue
+        if abs(dyo) > row_search:
+            continue
+        l = kink_bus_extent(binary, ix, yy, -1)
+        r = kink_bus_extent(binary, ix, yy, +1)
+        if l + r > best_sum:
+            best_sum = l + r
+            best = (yy, l, r)
+    return best
+
 
 def _row_dark_run(binary, y, cx, radius=DIAG_SEARCH_RADIUS):
     """Return x of dark pixel cluster nearest to cx at row y, or None."""
@@ -1251,10 +1316,19 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
             # Sheet 14 CB31 L1_bot/L2_bot were the trigger case: the
             # bridge dropped the trace onto the ring, then the trace
             # walked into the fuse below and gave up.
+            # PE traces (allow_dashed=True) are excluded because their
+            # arm branches are accepted without the 100-px stub probe,
+            # so a dashed boundary line crossing the trace can register
+            # as a "single branch" and corner the trace onto an
+            # unrelated dashed feature.  Sheet 101 PE__2_down was the
+            # regression: it cornered at (1276,1504) and (3080,1505)
+            # walking the dashed perimeter of the Grounding Pad area
+            # instead of dead-ending at its true wire end.
             if (len(dot_arms_seen) == 1
                     and is_hollow_ring(binary, ix, iy)
                     and fwd < 0.4
-                    and both_arm_streak < T_STREAK_MIN):
+                    and both_arm_streak < T_STREAK_MIN
+                    and not allow_dashed):
                 fwd_check_x = ix + dx_s * (DOT_RADIUS + 4)
                 fwd_check_y = iy + dy_s * (DOT_RADIUS + 4)
                 fwd_real = False
@@ -1357,6 +1431,32 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                 hl = max_left >= 0.4
                 hr = max_right >= 0.4
                 if hl and hr:
+                    # Kink-junction dot: when a VERTICAL trace
+                    # T_terminates against a HORIZONTAL busbar that
+                    # extends substantially in both directions, the
+                    # wire-bus joint is a 3-way junction.  Emit a
+                    # 'dot' event with reason='kink_junction' at the
+                    # bus body row so pass-2 has a seed point from
+                    # which to fire perpendicular candidates and
+                    # walk the bus to the next kink.  Trace flow is
+                    # unchanged — T_terminate still fires immediately
+                    # after.  Short perpendicular stubs (< 100 px on
+                    # either side) fail the extent check and DON'T
+                    # produce a kink dot — those are real wire ends.
+                    # Calibrated on sheet 15 24V DC bus (CB32-35),
+                    # where the cv2.threshold(140) binary places the
+                    # bus body 1-3 rows away from where the trace
+                    # halts at the antialiased edge.
+                    bus_info = find_kink_bus_row(binary, ix, iy, orient)
+                    if bus_info is not None:
+                        bus_iy, l_ext, r_ext = bus_info
+                        if (l_ext >= KINK_BUS_MIN_EXT
+                                and r_ext >= KINK_BUS_MIN_EXT):
+                            events.append({
+                                'type': 'dot',
+                                'x': ix, 'y': bus_iy, 'step': step,
+                                'reason': 'kink_junction',
+                            })
                     events.append({'type': 'T_terminate', 'x': ix, 'y': iy, 'step': step})
                     break
                 if muted and orient == 'V':
