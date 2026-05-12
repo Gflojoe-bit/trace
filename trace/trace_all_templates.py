@@ -25,6 +25,7 @@ from templates import (
     find_shared_row_ys, _collect_terminal_like_anchors,
     find_dense_label_zones,
     CB_TEMPLATE, CB_FAMILY, MSP_FAMILY, DBK_FAMILY, MOV_FAMILY, CONT_FAMILY,
+    CR_FAMILY,
     PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
     PE_TEMPLATE, PE_BUSBAR_TEMPLATE, CT_TEMPLATE, PE_WIRE_LABEL_TEMPLATE,
     _xref_seed_id, _terminal_seed_id, _pe_seed_id, _ct_seed_id,
@@ -92,11 +93,24 @@ def _trace_untraced_branches(primary_results, binary, ch, mute_zones,
                   for sp in r['paths']
                   for p in sp]
 
-    # Collect ALL unique dot positions across primary traces.
-    dots_list = sorted({(ev['x'], ev['y'])
-                        for r in primary_results
-                        for ev in r['events']
-                        if ev.get('type') == 'dot'})
+    # Collect ALL unique dot positions across primary traces, AND
+    # track each dot's reason (when present).  'kink_junction' dots
+    # mark vertical-wire-to-busbar joints (sheet 15 CB32-35 at the
+    # 24V DC bus) where the shared-row suppression should NOT apply
+    # — the busbar segments between adjacent kinks are exactly the
+    # wires pass-2 needs to discover.
+    dot_reason = {}
+    for r in primary_results:
+        for ev in r['events']:
+            if ev.get('type') != 'dot':
+                continue
+            key = (ev['x'], ev['y'])
+            rsn = ev.get('reason', '')
+            # Prefer 'kink_junction' if any trace reports it here.
+            if dot_reason.get(key) == 'kink_junction':
+                continue
+            dot_reason[key] = rsn
+    dots_list = sorted(dot_reason.keys())
 
     DDX = {'up': 0, 'down': 0, 'left': -1, 'right': 1}
     DDY = {'up': -1, 'down': 1, 'left': 0, 'right': 0}
@@ -177,14 +191,18 @@ def _trace_untraced_branches(primary_results, binary, ch, mute_zones,
     skipped_short = 0
 
     for dx, dy in dots_list:
+        is_kink = dot_reason.get((dx, dy)) == 'kink_junction'
         in_row = _shared_row(dx, dy)
         in_col = _shared_col(dx, dy)
         for sdir in ('up', 'down', 'left', 'right'):
             # Apply shared-row/col suppression (mirrors TERMINAL template)
-            if sdir in ('left', 'right') and in_row:
+            # — but BYPASS for kink_junction dots, whose entire purpose
+            # is to seed perpendicular-along-the-bus traces.  Lasso
+            # safety (>5 corners) and coverage check still apply.
+            if sdir in ('left', 'right') and in_row and not is_kink:
                 skipped_shared += 1
                 continue  # walking along the row would lasso/duplicate
-            if sdir in ('up', 'down') and in_col:
+            if sdir in ('up', 'down') and in_col and not is_kink:
                 skipped_shared += 1
                 continue
             # Seed position: just outside dot edge in this direction
@@ -193,9 +211,14 @@ def _trace_untraced_branches(primary_results, binary, ch, mute_zones,
             # Snap to actual wire (terminal-style)
             snapped = snap_seed_to_wire(binary, sx, sy, sdir)
             sx2, sy2 = snapped[0], snapped[1]
-            # Drop if no wire of meaningful length in this direction
+            # Drop if no wire of meaningful length in this direction.
+            # Kink dots BYPASS this check — the bus has a ~25-px gap
+            # at the wire-column kink that _wire_extent's 8-px gap
+            # tolerance can't cross.  We already confirmed the bus
+            # extends ≥ 100 px on each side during the kink detection
+            # in the tracer, so the wire is there.
             ext = _wire_extent(sx2, sy2, sdir)
-            if ext < min_wire_len:
+            if ext < min_wire_len and not is_kink:
                 skipped_short += 1
                 continue
             # Drop if a primary trace already covers this direction
@@ -460,6 +483,20 @@ def main():
                 binary, ch, sx, sy, sdir, f'{cont_id}_{name}',
                 mute_zones=mute_zones))
 
+    # === CR trace (family resolver) ===
+    cr_results = []
+    for cr_anchor in find_anchors_by_regex(anchors, CR_FAMILY['label_regex']):
+        cr_id = cr_anchor['text'].lstrip('-')
+        tpl = resolve_family_template(CR_FAMILY, cr_anchor, binary)
+        if tpl['variant'] is None:
+            print(f"  [CR] {cr_anchor['text']} @ ({cr_anchor['cx']},{cr_anchor['cy']}): "
+                  f"no variant matched ({tpl['hit_count']}/{tpl['pin_count']} pins on wire) — skipping seeds")
+            continue
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            cr_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{cr_id}_{name}',
+                mute_zones=mute_zones))
+
     # === PB trace ===
     pb_results = []
     for pb_anchor in find_anchors_by_prefix(anchors, PB_TEMPLATE['label_prefix']):
@@ -576,6 +613,7 @@ def main():
     print_summary('DBK template', dbk_results)
     print_summary('MOV template', mov_results)
     print_summary('CONT template', cont_results)
+    print_summary('CR template', cr_results)
     print_summary('PB template', pb_results)
     print_summary('XREF template', xref_results)
     print_summary('TERM template', term_results)
@@ -593,7 +631,7 @@ def main():
     # them.  Cheap (~10 ms diagnostic + 50-200 ms per follow-up trace),
     # most sheets generate 0-3 follow-ups.
     primary_results = (cb_results + msp_results + dbk_results + mov_results
-                       + cont_results + pb_results + xref_results
+                       + cont_results + cr_results + pb_results + xref_results
                        + term_results + pe_results + busbar_results
                        + pew_results + ct_results)
     pass2_results = _trace_untraced_branches(
@@ -644,6 +682,14 @@ def main():
         color = CB_COLORS.get(wire, (180, 180, 220))
         thickness = 4 if side == 'top' else 2
         draw_result(vis, r, color, thickness)
+    for r in cr_results:
+        # label is "CR25_L1_top" or similar
+        parts = r['label'].split('_')
+        wire = parts[1] if len(parts) > 1 else 'L1'
+        side = parts[2] if len(parts) > 2 else 'top'
+        color = CB_COLORS.get(wire, (180, 180, 220))
+        thickness = 4 if side == 'top' else 2
+        draw_result(vis, r, color, thickness)
     for r in pb_results:
         kind = r['label'].split('_')[-1]     # top, right, bottom
         color = PB_COLORS.get(kind, (200, 200, 200))
@@ -672,9 +718,20 @@ def main():
         kind = r['label'].split('_')[-1]
         color = CT_COLORS.get(kind, (200, 200, 200))
         draw_result(vis, r, color, 3)
-    # Pass-2 follow-up traces — distinct color so they're visible
+    # Pass-2 follow-up traces — distinct color so they're visible on
+    # a white-background schematic.  Lime green (BGR) stands out
+    # without colliding with the CB/MSP family colors.  Also draw a
+    # filled green circle at each pass-2 seed start (the dot they
+    # were spawned from).
     for r in pass2_results:
-        draw_result(vis, r, (255, 255, 255), 2)  # white
+        draw_result(vis, r, (0, 200, 0), 3)  # lime green
+        # Seed-start marker so user can see where pass-2 fired from
+        if r.get('paths') and r['paths'][0]:
+            sp0 = r['paths'][0]
+            if sp0:
+                sx, sy = sp0[0]
+                cv2.circle(vis, (int(sx), int(sy)), 8, (0, 200, 0), -1)
+                cv2.circle(vis, (int(sx), int(sy)), 9, (0, 0, 0), 1)
 
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)
     cv2.imwrite(args.output, vis)
@@ -687,6 +744,7 @@ def main():
         for r in dbk_results:     segments.append(result_to_segment(r, 'DBK'))
         for r in mov_results:     segments.append(result_to_segment(r, 'MOV'))
         for r in cont_results:    segments.append(result_to_segment(r, 'CONT'))
+        for r in cr_results:      segments.append(result_to_segment(r, 'CR'))
         for r in pb_results:      segments.append(result_to_segment(r, 'PB'))
         for r in xref_results:    segments.append(result_to_segment(r, 'XREF'))
         for r in term_results:    segments.append(result_to_segment(r, 'TERM'))
