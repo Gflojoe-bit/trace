@@ -1517,6 +1517,52 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                     x += slope; x += dx_s; y += dy_s
                     continue
                 elif dx_drift >= 3:
+                    # Hollow-ring drift rescue: a horizontal trace
+                    # walking a busbar with terminal rings on it (e.g.
+                    # sheet 14 X11 strip) loses the wire ~9 px BEFORE
+                    # each ring center because the ring's ~20-px hollow
+                    # interior is light.  Locked-scan reports no wire,
+                    # drift accumulates, and the trace exits here as
+                    # `diagonal` — never reaching the ring.  Same 25-px
+                    # ring-ahead lookahead the dead_end branch already
+                    # uses; if a ring is just ahead in the trace
+                    # direction, bridge to its center.  The dot handler
+                    # at the ring then fires perpendicular arms (the
+                    # terminal stem) and the trace continues forward
+                    # if the busbar keeps going.
+                    bridged_to = None
+                    for d_ in range(1, 26):
+                        fx = ix + dx_s * d_
+                        fy = iy + dy_s * d_
+                        if not (0 <= fx < W and 0 <= fy < H):
+                            break
+                        if (ch.is_real_dot(binary, fx, fy)
+                                and is_hollow_ring(binary, fx, fy)):
+                            bridged_to = (fx, fy)
+                            break
+                    if bridged_to is not None:
+                        bfx, bfy = bridged_to
+                        events.append({
+                            'type': 'dot',
+                            'x': bfx, 'y': bfy, 'step': step,
+                            'reason': 'hollow_ring_drift_bridge',
+                        })
+                        for d_ in range(1, abs((bfx - ix) + (bfy - iy)) + 1):
+                            px = ix + dx_s * d_
+                            py = iy + dy_s * d_
+                            all_paths[-1].append((px, py))
+                            if (px, py) == bridged_to:
+                                break
+                        x = float(bfx)
+                        y = float(bfy)
+                        committed = False
+                        fwd_dead_count = 0
+                        max_left = max_right = 0.0
+                        in_dot = True
+                        dot_arms_seen = set()
+                        in_bump = False
+                        drift_watch = False
+                        continue
                     events.append({'type': 'diagonal', 'x': ix, 'y': iy, 'step': step})
                     break
                 else:
