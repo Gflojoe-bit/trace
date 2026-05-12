@@ -100,6 +100,22 @@ CB_FAMILY = {
                 'C1_bot': (393, 120, 'down'),
             },
         },
+        {
+            # 1-pole CB (sheet 11/15 -CB32, -CB33, -CB34, -CB35).
+            # Single phase wire passing through a small switch symbol
+            # with terminals labelled 1 (top) and 2 (bottom).  The OCR
+            # label "-CBxx" sits to the LEFT of the device body, with
+            # a rating tag ("6A", "10A", ...) below it — neither
+            # interferes with wire seeding.  Body spans y=cy+45..cy+85
+            # (~40 px tall); seeds land well outside that range on
+            # clean wire.  Pin offset calibrated from x-axis vertical-
+            # wire probes around CB32-35 (wire dx = +153..+155).
+            'name': 'cb_1pole',
+            'seeds': {
+                'L1_top': (154,  -50, 'up'),
+                'L1_bot': (154, +150, 'down'),
+            },
+        },
     ],
 }
 
@@ -274,6 +290,33 @@ CONT_FAMILY = {
                 'L1_bot': (154, +120, 'down'),
                 'L2_bot': (220, +120, 'down'),
                 'L3_bot': (285, +120, 'down'),
+            },
+        },
+    ],
+}
+
+# CR family: contact relay.  Contact relays can be multi-pole (each
+# pole is a separate contact-pair body, with terminals numbered 13/14,
+# 23/24, 33/34, ...) — this first example (sheet 11/14 -CR25) is just
+# the single-pole case.  Add a new variant when a multi-pole CR
+# appears, calibrating pin dx/dy from vertical-wire probes the same
+# way the CB family does.
+#
+# Geometry of cr_contact (single-pole): label "-CRxx" sits to the
+# LEFT of the body, terminals labelled 13 (top) and 14 (bottom).
+# Body is a pair of horizontal pads with a small gap (the open
+# contact) instead of a switch hinge.  A "/<sheet>.<item>" cross-
+# reference often sits below the label, harmless.
+# Verified on:
+#   sheet 11/14  -CR25  (wire dx = +120)            → cr_contact
+CR_FAMILY = {
+    'label_regex': r'^-CR[0-9]+[A-Z]?$',
+    'variants': [
+        {
+            'name': 'cr_contact',
+            'seeds': {
+                'L1_top': (120,  -50, 'up'),
+                'L1_bot': (120, +150, 'down'),
             },
         },
     ],
@@ -704,19 +747,26 @@ def resolve_family_template(family, anchor, binary,
         n = len(variant['seeds'])
         ratio = hits / n if n else 0.0
         avg_dist = (total_hit_dist / hits) if hits > 0 else float('inf')
-        # Rank lexicographically by (hit_ratio, -avg_dist, hits):
+        # Rank lexicographically by (hit_ratio, hits_when_clean, -avg_dist, hits):
         #   1) Higher hit ratio wins (variant covers more pins).
-        #   2) On ties: smaller average snap distance wins — when two
-        #      variants both hit 100% of their pins, the one whose pins
-        #      were CLOSER to where the variant predicted (4 px instead
-        #      of 23 px) is the one truly calibrated for this device.
-        #      The other is scoring high by accidentally snapping to
-        #      label glyphs or neighbouring devices' wires.
-        #   3) Final tiebreaker: raw hit count (richer variant wins).
-        # Concrete case: sheet 11/8 -CB7 — cb1_with_aux scores 8/8
-        # but avg_dist=23 (snapping to glyphs), while cb1_simple scores
-        # 6/6 with avg_dist=4 (real wires).  cb1_simple wins on dist.
-        if (ratio, -avg_dist, hits) > (best_ratio, -best_avg_dist, best_hits):
+        #   2) On full-ratio ties: prefer the variant with MORE pins
+        #      AS LONG AS its snap is clean (avg_dist <= CLEAN_DIST).
+        #      A variant whose avg_dist exceeds CLEAN_DIST is likely
+        #      snapping to label glyphs / neighbouring devices' wires
+        #      and gets zero credit on this axis — falling back to the
+        #      avg_dist tiebreaker.  This preserves the CB7 case
+        #      (cb1_with_aux at avg_dist=23 loses to cb1_simple at
+        #      avg_dist=4) while letting the richer 3-pole variant beat
+        #      a coincidentally-close cb_1pole match (CB13: cb1_with_aux
+        #      avg_dist=15 with 8 hits beats cb_1pole avg_dist=5 with 2).
+        #   3) Then: smaller avg_dist wins.
+        #   4) Final tiebreaker: raw hit count.
+        CLEAN_DIST = 20.0
+        clean_hits = hits if avg_dist <= CLEAN_DIST else 0
+        best_clean_hits = (best_hits
+                           if best_avg_dist <= CLEAN_DIST else 0)
+        if ((ratio, clean_hits, -avg_dist, hits)
+                > (best_ratio, best_clean_hits, -best_avg_dist, best_hits)):
             best_ratio = ratio
             best_avg_dist = avg_dist
             best_hits = hits
