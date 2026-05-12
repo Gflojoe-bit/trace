@@ -901,6 +901,7 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
     drift_positions = []
     in_dot = False
     dot_arms_seen = set()
+    dot_arms_real = set()
     clean_steps = 0
     width_baseline = 6
     width_samples = []
@@ -1261,6 +1262,17 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
             if not in_dot:
                 in_dot = True
                 dot_arms_seen = set()
+                # dot_arms_real tracks ONLY branches that passed the
+                # 100-px stub/dashed probe.  dot_arms_seen by itself
+                # includes discarded stubs (added before the probe),
+                # so the single_branch_hollow_dot check below must use
+                # dot_arms_real to avoid cornering onto a stub.  Sheet
+                # 101 XREF traces near the CB ON/OFF and REMOTE
+                # TRIP/CLOSE BREAKER terminals were the regression:
+                # a 98-px stub right of a hollow ring counted as
+                # "single branch" and the trace cornered onto the
+                # dashed busbar.
+                dot_arms_real = set()
                 events.append({'type': 'dot', 'x': ix, 'y': iy, 'step': step})
                 in_bump = False
                 drift_watch = False
@@ -1293,6 +1305,7 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                             'label': f'{label}->{arm_dir}',
                         })
                         events.append({'type': 'branch', 'dir': arm_dir, 'step': step})
+                        dot_arms_real.add(arm_dir)
             # T-junction terminus check: AT a confirmed dot, if both
             # perpendicular sides have shown sustained connected busbar
             # signal AND the forward sensor is dead (no wire continues
@@ -1324,7 +1337,7 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
             # regression: it cornered at (1276,1504) and (3080,1505)
             # walking the dashed perimeter of the Grounding Pad area
             # instead of dead-ending at its true wire end.
-            if (len(dot_arms_seen) == 1
+            if (len(dot_arms_real) == 1
                     and is_hollow_ring(binary, ix, iy)
                     and fwd < 0.4
                     and both_arm_streak < T_STREAK_MIN
@@ -1337,7 +1350,7 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                         binary, fwd_check_x, fwd_check_y,
                         direction, max_dist=20)
                 if not fwd_real:
-                    turn = next(iter(dot_arms_seen))
+                    turn = next(iter(dot_arms_real))
                     tdx, tdy = DIR_DX[turn], DIR_DY[turn]
                     new_orient = ORIENT[turn]
                     found_turn = False
@@ -1378,6 +1391,7 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                             drift_watch = False
                             in_dot = False
                             dot_arms_seen = set()
+                            dot_arms_real = set()
                             all_paths.append([(int(x), int(y))])
                             found_turn = True
                             break
@@ -1519,6 +1533,7 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                         max_left = max_right = 0.0
                         in_dot = True
                         dot_arms_seen = set()
+                        dot_arms_real = set()
                         in_bump = False
                         drift_watch = False
                         continue
@@ -1660,6 +1675,7 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                         max_left = max_right = 0.0
                         in_dot = True
                         dot_arms_seen = set()
+                        dot_arms_real = set()
                         in_bump = False
                         drift_watch = False
                         continue
@@ -1735,6 +1751,7 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                         max_left = max_right = 0.0
                         in_dot = True
                         dot_arms_seen = set()
+                        dot_arms_real = set()
                         in_bump = False
                         drift_watch = False
                         continue
