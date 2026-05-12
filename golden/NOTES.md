@@ -224,3 +224,38 @@ The 5/7 vs 7/7 PASS state in the existing regression baseline still
 references `detect_components.py` (the old Hough-pairing detector),
 not the scan detector. That switch is the final integration step,
 gated on the two issues above.
+
+## Re-baseline after pass-2 dot-driven branch tracing
+
+`f57cc00` (pass-2 dot-driven branch tracing) plus subsequent fix to
+the coverage check that was false-firing on perpendicular crossings
+(now requires the path to actually walk the direction, not just
+cross through one point in the band).
+
+Pass-2 takes every detected dot as a candidate seed, generates 4-
+direction candidates with the same rules as TERMINAL (shared-row/
+column suppression, snap_seed_to_wire, coverage check), and traces
+any directions that primary seeds didn't cover.  This catches cross-
+link wires that connect phases in multi-pole switch components like
+S10 on sheet 11/10.
+
+Re-baselined sheets:
+
+- **10_sheet_101**: segments 125→126 (+1), dots 21→22 (+1).  Pass-2
+  found one new dot at (884, 1899) — a left-going wire from a busbar
+  dot that no primary seed had followed.
+- **10_sheet_102**: segments 192→197 (+5), nets 95→91 (-4),
+  dots 49→54 (+5).  Pass-2 found 5 new dots; 4 of them merged
+  previously-disconnected nets.
+- **10_sheet_103**: segments 92→94 (+2), nets 55→53 (-2),
+  dots 24→26 (+2).  Two upward branches discovered above existing
+  busbar dots.
+- **11_sheet_1**: nets 112→111 (-1), dots 15→23 (+8).  Mostly the
+  hollow-ring detection from `58a12b4`; pass-2 contribution merged
+  one net.
+- **11_sheet_2**: nets 111→108 (-3), dots 14→23 (+9).  Same as 11/1.
+- **11_sheet_5**: nets 55→53 (-2), dots 0→11 (+11).  Hollow-ring
+  detection only — sheet 11/5 had no recognized dots before this.
+
+`paragraphs`/`buses`/`rectangles` unchanged on all sheets (those are
+unaffected by trace coverage changes).

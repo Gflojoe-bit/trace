@@ -464,6 +464,31 @@ def perim_8way_dark(binary, cx, cy, r=10):
     return s
 
 
+# Multi-scale hollow ring radii — schematics use rings of varying sizes:
+#   r=10 catches medium rings (16-22 px diameter, e.g. terminal hinges)
+#   r=12 catches larger hollow rings (22-28 px, e.g. MSP33 lower dots)
+# Add more entries if larger or smaller rings appear.  Each entry is
+# (r, r_inner, r_outer) — the annulus straddles the outline.
+HOLLOW_RING_RADII = ((10, 8, 11), (12, 10, 14))
+
+
+def is_hollow_ring(binary, cx, cy, fill_thresh=0.80, perim8_thresh=7):
+    """Multi-scale hollow-ring detector.  Returns True if ANY of the
+    HOLLOW_RING_RADII has annulus dark fraction >= fill_thresh AND at
+    least perim8_thresh of 8 perimeter samples are dark at that radius.
+
+    Used by the dot handler to recognize hollow ring terminals at
+    different schematic sizes.
+    """
+    for r, r_in, r_out in HOLLOW_RING_RADII:
+        fill = ring_perimeter_fill(binary, cx, cy, r_inner=r_in, r_outer=r_out)
+        if fill < fill_thresh:
+            continue
+        if perim_8way_dark(binary, cx, cy, r=r) >= perim8_thresh:
+            return True
+    return False
+
+
 def connected_arm_length(binary, cx, cy, direction, max_dist=60):
     """
     Walk perpendicular from the wire body at (cx, cy) outward in
@@ -519,6 +544,71 @@ DIAG_MAX_SCAN = 60       # how far to look ahead for slanted pixels
 DIAG_MAX_WALK = 120      # how far to walk along the diagonal once found
 DIAG_SEARCH_RADIUS = 20  # per-row/col lateral search window
 DIAG_BAR_LEN = 40        # a row/col this many dark px wide counts as a bus
+
+# Kink-junction dot emission (used when a vertical trace T_terminates
+# against a horizontal busbar with substantial extent on both sides —
+# the wire-to-bus joint is a 3-way junction, recorded as a dot so
+# pass-2 can seed perpendicular traces from it).
+KINK_BUS_MIN_EXT = 100   # min dark px on EACH side at the bus row
+KINK_BUS_MAX_GAP = 30    # px of light allowed within the extent walk
+                          # (skips the wire-column gap at the kink)
+KINK_BUS_SCAN = 200      # max px to scan in each direction
+KINK_BUS_ROW_SEARCH = 3   # ± rows from current iy to find the bus body
+                          # (trace often stops at antialiased edge)
+
+
+def kink_bus_extent(binary, cx, cy, dx_dir, max_dist=KINK_BUS_SCAN,
+                    max_gap=KINK_BUS_MAX_GAP):
+    """Count dark pixels in row cy walking dx_dir, allowing brief light
+    gaps up to max_gap (skips the wire-column gap at a kink).  Returns
+    the contiguous dark count up to the first sustained gap.
+    """
+    H, W = binary.shape
+    if not (0 <= cy < H):
+        return 0
+    cnt = 0
+    gap = 0
+    for d in range(1, max_dist + 1):
+        nx = cx + dx_dir * d
+        if not (0 <= nx < W):
+            break
+        if binary[cy, nx]:
+            cnt += 1
+            gap = 0
+        else:
+            gap += 1
+            if gap > max_gap:
+                break
+    return cnt
+
+
+def find_kink_bus_row(binary, ix, iy, orient,
+                      row_search=KINK_BUS_ROW_SEARCH):
+    """When a vertical trace stops near a horizontal bus, the threshold-
+    binary's actual dark rows may be 1-3 px away from the trace's iy
+    (the trace often halts at the antialiased edge).  Scan ±row_search
+    rows perpendicular to the trace, return (bus_iy, l_ext, r_ext) for
+    the row with the largest combined extent — that's the bus body.
+    Only operates for vertical traces (orient == 'V').  Returns None
+    if no row qualifies (l_ext + r_ext == 0 everywhere).
+    """
+    if orient != 'V':
+        return None
+    H, W = binary.shape
+    best = None
+    best_sum = -1
+    for dyo in (0, 1, -1, 2, -2, 3, -3):
+        yy = iy + dyo
+        if not (0 <= yy < H):
+            continue
+        if abs(dyo) > row_search:
+            continue
+        l = kink_bus_extent(binary, ix, yy, -1)
+        r = kink_bus_extent(binary, ix, yy, +1)
+        if l + r > best_sum:
+            best_sum = l + r
+            best = (yy, l, r)
+    return best
 
 
 def _row_dark_run(binary, y, cx, radius=DIAG_SEARCH_RADIUS):
@@ -1157,17 +1247,17 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
         # === DOT JUNCTION ===
         # Two paths to firing the handler:
         #   solid dot:        dot_val >= 0.97 (existing strict gate)
-        #   hollow ring:      perimeter dark >= 80% AND >=7/8 sample
-        #                     points dark on the ring of radius 10
+        #   hollow ring:      is_hollow_ring multi-scale detector —
+        #                     >= 80% annulus fill AND >= 7/8 perimeter
+        #                     samples at any of HOLLOW_RING_RADII.
         # Both paths share the is_real_dot quadrant check, which
         # rejects line crossings (empty corner quadrants).  The hollow
-        # path catches screw-terminal and connector symbols that have
-        # a dark outline ring with light interior.
+        # path catches screw-terminal and connector symbols at varying
+        # sizes (terminal hinges ~20 px, larger 30-px dots below MSP33).
         if (not muted
                 and ch.is_real_dot(binary, ix, iy)
                 and (dot_val >= DOT_FILL_THRESHOLD
-                     or (ring_perimeter_fill(binary, ix, iy) >= 0.80
-                         and perim_8way_dark(binary, ix, iy) >= 7))):
+                     or is_hollow_ring(binary, ix, iy))):
             if not in_dot:
                 in_dot = True
                 dot_arms_seen = set()
@@ -1217,6 +1307,82 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                     'streak': both_arm_streak,
                 })
                 break
+            # Single-branch corner at hollow ring dot: when exactly one
+            # perpendicular branch has been recorded AND the forward
+            # direction has no wire continuation past the ring, the wire
+            # CORNERS here.  Without this check the trace plows forward
+            # into whatever follows the ring (often a fuse-body whose
+            # outline matches fuse_enter), then dies at fuse_giveup.
+            # Sheet 14 CB31 L1_bot/L2_bot were the trigger case: the
+            # bridge dropped the trace onto the ring, then the trace
+            # walked into the fuse below and gave up.
+            # PE traces (allow_dashed=True) are excluded because their
+            # arm branches are accepted without the 100-px stub probe,
+            # so a dashed boundary line crossing the trace can register
+            # as a "single branch" and corner the trace onto an
+            # unrelated dashed feature.  Sheet 101 PE__2_down was the
+            # regression: it cornered at (1276,1504) and (3080,1505)
+            # walking the dashed perimeter of the Grounding Pad area
+            # instead of dead-ending at its true wire end.
+            if (len(dot_arms_seen) == 1
+                    and is_hollow_ring(binary, ix, iy)
+                    and fwd < 0.4
+                    and both_arm_streak < T_STREAK_MIN
+                    and not allow_dashed):
+                fwd_check_x = ix + dx_s * (DOT_RADIUS + 4)
+                fwd_check_y = iy + dy_s * (DOT_RADIUS + 4)
+                fwd_real = False
+                if 0 <= fwd_check_x < W and 0 <= fwd_check_y < H:
+                    fwd_real, _ = probe_path(
+                        binary, fwd_check_x, fwd_check_y,
+                        direction, max_dist=20)
+                if not fwd_real:
+                    turn = next(iter(dot_arms_seen))
+                    tdx, tdy = DIR_DX[turn], DIR_DY[turn]
+                    new_orient = ORIENT[turn]
+                    found_turn = False
+                    for d in range(DOT_RADIUS + 2, 40):
+                        sx2 = ix + tdx * d
+                        sy2 = iy + tdy * d
+                        if not (0 <= sx2 < W and 0 <= sy2 < H):
+                            continue
+                        loc2 = locked_scan(binary, sx2, sy2, new_orient,
+                                           wire_radius=15)
+                        if loc2['dark_center'] is None:
+                            continue
+                        if loc2['width'] < 4 or loc2['width'] > 10:
+                            continue
+                        if new_orient == 'V':
+                            nx2 = loc2['dark_center']; ny2 = sy2
+                        else:
+                            nx2 = sx2; ny2 = loc2['dark_center']
+                        verify = locked_scan(binary, nx2, ny2,
+                                             new_orient, wire_radius=7)
+                        if verify['on_wire'] and 4 <= verify['width'] <= 8:
+                            events.append({
+                                'type': 'corner',
+                                'x': ix, 'y': iy, 'turn': turn, 'step': step,
+                                'reason': 'single_branch_hollow_dot',
+                            })
+                            x, y = float(nx2), float(ny2)
+                            direction = turn
+                            orient = ORIENT[direction]
+                            dx_s = DIR_DX[direction]
+                            dy_s = DIR_DY[direction]
+                            committed = False
+                            fwd_dead_count = 0
+                            max_left = max_right = 0.0
+                            slope = 0.0
+                            width_samples = []
+                            in_bump = False
+                            drift_watch = False
+                            in_dot = False
+                            dot_arms_seen = set()
+                            all_paths.append([(int(x), int(y))])
+                            found_turn = True
+                            break
+                    if found_turn:
+                        continue
             x += slope; x += dx_s; y += dy_s
             continue
         else:
@@ -1265,6 +1431,32 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                 hl = max_left >= 0.4
                 hr = max_right >= 0.4
                 if hl and hr:
+                    # Kink-junction dot: when a VERTICAL trace
+                    # T_terminates against a HORIZONTAL busbar that
+                    # extends substantially in both directions, the
+                    # wire-bus joint is a 3-way junction.  Emit a
+                    # 'dot' event with reason='kink_junction' at the
+                    # bus body row so pass-2 has a seed point from
+                    # which to fire perpendicular candidates and
+                    # walk the bus to the next kink.  Trace flow is
+                    # unchanged — T_terminate still fires immediately
+                    # after.  Short perpendicular stubs (< 100 px on
+                    # either side) fail the extent check and DON'T
+                    # produce a kink dot — those are real wire ends.
+                    # Calibrated on sheet 15 24V DC bus (CB32-35),
+                    # where the cv2.threshold(140) binary places the
+                    # bus body 1-3 rows away from where the trace
+                    # halts at the antialiased edge.
+                    bus_info = find_kink_bus_row(binary, ix, iy, orient)
+                    if bus_info is not None:
+                        bus_iy, l_ext, r_ext = bus_info
+                        if (l_ext >= KINK_BUS_MIN_EXT
+                                and r_ext >= KINK_BUS_MIN_EXT):
+                            events.append({
+                                'type': 'dot',
+                                'x': ix, 'y': bus_iy, 'step': step,
+                                'reason': 'kink_junction',
+                            })
                     events.append({'type': 'T_terminate', 'x': ix, 'y': iy, 'step': step})
                     break
                 if muted and orient == 'V':
@@ -1283,6 +1475,53 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                     x += slope; x += dx_s; y += dy_s
                     continue
                 if hl or hr:
+                    # Hollow-ring lookahead suppression: when the trace
+                    # is about to corner because of a perpendicular arm
+                    # peak, check if a hollow ring center exists ahead
+                    # in the trace direction.  Hollow rings have curved
+                    # outlines that fire perpendicular arms (the curve
+                    # away from the wire) — without this check, the
+                    # trace mistakes the ring's outline for a real
+                    # corner.  When a hollow ring is detected within
+                    # 25 px ahead with small lateral tolerance, bridge
+                    # to the ring center and continue forward instead
+                    # of cornering.
+                    ring_ahead = None
+                    for d_ in range(5, 26):
+                        for lat in (0, -3, 3, -6, 6):
+                            fx = ix + dx_s * d_ + (lat if orient == 'V' else 0)
+                            fy = iy + dy_s * d_ + (lat if orient == 'H' else 0)
+                            if not (0 <= fx < W and 0 <= fy < H):
+                                continue
+                            if (ch.is_real_dot(binary, fx, fy)
+                                    and is_hollow_ring(binary, fx, fy)):
+                                ring_ahead = (fx, fy)
+                                break
+                        if ring_ahead is not None:
+                            break
+                    if ring_ahead is not None:
+                        bfx, bfy = ring_ahead
+                        events.append({
+                            'type': 'dot',
+                            'x': bfx, 'y': bfy, 'step': step,
+                            'reason': 'hollow_ring_pre_corner_bridge',
+                        })
+                        for d_ in range(1, abs((bfx - ix) + (bfy - iy)) + 1):
+                            px = ix + dx_s * d_
+                            py = iy + dy_s * d_
+                            all_paths[-1].append((px, py))
+                            if (px, py) == ring_ahead:
+                                break
+                        x = float(bfx)
+                        y = float(bfy)
+                        committed = False
+                        fwd_dead_count = 0
+                        max_left = max_right = 0.0
+                        in_dot = True
+                        dot_arms_seen = set()
+                        in_bump = False
+                        drift_watch = False
+                        continue
                     turn = p1 if max_left >= max_right else p2
                     # Pivot re-seed from where the arm ACTUALLY fired
                     # (often a few steps back), not from current pos
@@ -1378,6 +1617,52 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                     x += slope; x += dx_s; y += dy_s
                     continue
                 elif dx_drift >= 3:
+                    # Hollow-ring drift rescue: a horizontal trace
+                    # walking a busbar with terminal rings on it (e.g.
+                    # sheet 14 X11 strip) loses the wire ~9 px BEFORE
+                    # each ring center because the ring's ~20-px hollow
+                    # interior is light.  Locked-scan reports no wire,
+                    # drift accumulates, and the trace exits here as
+                    # `diagonal` — never reaching the ring.  Same 25-px
+                    # ring-ahead lookahead the dead_end branch already
+                    # uses; if a ring is just ahead in the trace
+                    # direction, bridge to its center.  The dot handler
+                    # at the ring then fires perpendicular arms (the
+                    # terminal stem) and the trace continues forward
+                    # if the busbar keeps going.
+                    bridged_to = None
+                    for d_ in range(1, 26):
+                        fx = ix + dx_s * d_
+                        fy = iy + dy_s * d_
+                        if not (0 <= fx < W and 0 <= fy < H):
+                            break
+                        if (ch.is_real_dot(binary, fx, fy)
+                                and is_hollow_ring(binary, fx, fy)):
+                            bridged_to = (fx, fy)
+                            break
+                    if bridged_to is not None:
+                        bfx, bfy = bridged_to
+                        events.append({
+                            'type': 'dot',
+                            'x': bfx, 'y': bfy, 'step': step,
+                            'reason': 'hollow_ring_drift_bridge',
+                        })
+                        for d_ in range(1, abs((bfx - ix) + (bfy - iy)) + 1):
+                            px = ix + dx_s * d_
+                            py = iy + dy_s * d_
+                            all_paths[-1].append((px, py))
+                            if (px, py) == bridged_to:
+                                break
+                        x = float(bfx)
+                        y = float(bfy)
+                        committed = False
+                        fwd_dead_count = 0
+                        max_left = max_right = 0.0
+                        in_dot = True
+                        dot_arms_seen = set()
+                        in_bump = False
+                        drift_watch = False
+                        continue
                     events.append({'type': 'diagonal', 'x': ix, 'y': iy, 'step': step})
                     break
                 else:
@@ -1405,8 +1690,55 @@ def trace_slope(binary, start_x, start_y, direction, ch, label='',
                                 'y': diag_pts[-1][1],
                                 'step': step,
                             })
-                    else:
-                        events.append({'type': 'dead_end', 'x': ix, 'y': iy, 'step': step})
+                        break
+                    # Hollow-ring bridge: when the trace would dead_end
+                    # in the hollow interior of a ring terminal (a
+                    # common pattern below MSP devices on 11/13), the
+                    # ring's outer perimeter is dark but the trace
+                    # column passes through ~5-7 px of white interior
+                    # before the dot center is reached.  Look ahead up
+                    # to 25 px in the trace direction for a confirmed
+                    # is_real_dot + is_hollow_ring position.  If found,
+                    # jump there, record the dot event, and continue
+                    # tracing past the ring.
+                    bridged_to = None
+                    for d_ in range(1, 26):
+                        fx = ix + dx_s * d_
+                        fy = iy + dy_s * d_
+                        if not (0 <= fx < W and 0 <= fy < H):
+                            break
+                        if (ch.is_real_dot(binary, fx, fy)
+                                and is_hollow_ring(binary, fx, fy)):
+                            bridged_to = (fx, fy)
+                            break
+                    if bridged_to is not None:
+                        bfx, bfy = bridged_to
+                        # Record the dot at the bridge target so the
+                        # mapper sees the junction.
+                        events.append({
+                            'type': 'dot',
+                            'x': bfx, 'y': bfy, 'step': step,
+                            'reason': 'hollow_ring_bridge',
+                        })
+                        # Append intermediate path points so the
+                        # visualization shows the bridge.
+                        for d_ in range(1, abs((bfx - ix) + (bfy - iy)) + 1):
+                            px = ix + dx_s * d_
+                            py = iy + dy_s * d_
+                            all_paths[-1].append((px, py))
+                            if (px, py) == bridged_to:
+                                break
+                        x = float(bfx)
+                        y = float(bfy)
+                        committed = False
+                        fwd_dead_count = 0
+                        max_left = max_right = 0.0
+                        in_dot = True
+                        dot_arms_seen = set()
+                        in_bump = False
+                        drift_watch = False
+                        continue
+                    events.append({'type': 'dead_end', 'x': ix, 'y': iy, 'step': step})
                     break
 
         x += slope
