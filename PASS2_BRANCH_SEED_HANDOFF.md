@@ -13,6 +13,61 @@ the rectangle gate when the pipeline is restructured.
 
 ---
 
+## TL;DR — where the T-branch starts are recorded
+
+Each "T-branch start" (the position where a perpendicular wire branches
+off a trace's main path) is captured in **two places** by the tracer:
+
+1. **`branches` list** — returned by `trace_slope()` in
+   `trace/trace_from_seed.py`.  Each entry is `{x, y, dir, label}` where
+   `(x, y)` is the perpendicular wire's center (already snapped via
+   `find_center`) and `dir` is one of `'up' | 'down' | 'left' | 'right'`.
+   Append site:
+   ```
+   trace/trace_from_seed.py:1303
+       branches.append({
+           'x': bcx, 'y': bcy, 'dir': arm_dir,
+           'label': f'{label}->{arm_dir}',
+       })
+   ```
+   Each primary trace result exposes this as `r['branches']` in
+   `trace/trace_all_templates.py` (see `trace_one` return at line 275).
+
+2. **`branch` events** — emitted into the trace's events list at the
+   same step, carrying `dir` and `step`.  These are what you index on
+   to figure out which branches were at the SAME dot (same step).
+   Append site:
+   ```
+   trace/trace_from_seed.py:1307
+       events.append({'type': 'branch', 'dir': arm_dir, 'step': step})
+   ```
+
+The two lists are appended in lockstep in the dot-handler loop — the
+i-th `branch` event corresponds to the i-th entry in `branches`.
+
+**Distinguishing real T-branches from stubs.**  As of commit `39fae34`,
+`dot_arms_real` (a set local to `trace_slope`) tracks only branches
+that passed the 100-px stub probe.  An arm whose perpendicular wire
+is shorter than 100 px is emitted as a `branch_discarded` event and
+does NOT enter `branches` or get a `branch` event.  So everything in
+`branches` is already a "real" T-branch start, no further filtering
+needed.
+
+**Identifying a single-branch dot (vs. a 4-way crossing).**  Count
+`branch` events per step in the events list:
+```python
+step_branch_count = {}
+for ev in r['events']:
+    if ev.get('type') == 'branch':
+        step_branch_count[ev['step']] = step_branch_count.get(ev['step'], 0) + 1
+```
+A `dot` event at step S is a single-branch dot iff
+`step_branch_count[S] == 1`.  Two or more = crossing.  Zero (no
+`branch` at the dot's step) = a dot the trace passed through without
+any perpendicular taking off (a stub or label-induced false dot).
+
+---
+
 ## What's committed and working (commit `269058d`)
 
 **Kink-junction dot** — when a vertical trace `T_terminate`s against a
