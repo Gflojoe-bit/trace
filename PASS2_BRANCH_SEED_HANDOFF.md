@@ -13,6 +13,30 @@ the rectangle gate when the pipeline is restructured.
 
 ---
 
+## Quick diagnostic — list the T-branch starts on any sheet
+
+If you just want to SEE the data without reading code:
+
+```bash
+# All T-branch starts (singles + crossings)
+python3 scripts/list_t_branch_starts.py 10_sheet_101
+
+# Only single-branch T-junctions (what pass-2 would seed from)
+python3 scripts/list_t_branch_starts.py 11_sheet_15 --singles-only
+
+# Filter by position
+python3 scripts/list_t_branch_starts.py 10_sheet_101 --near 981 1500
+```
+
+Reads `extraction/<sheet_id>/segments.json` (produced by
+`trace/map_all_templates.py`).  Each row shows seed, position,
+direction, step, number of real branches at that step, and number
+of stub-discards at that step.  `kind=SINGLE` is a single-branch T
+(pass-2 candidate); `kind=X2-way` is a 2+ way crossing.
+
+Sheet 15 produces 11 single-branch T-junctions out of 31 total.
+Sheet 101 produces 16 of 16.
+
 ## TL;DR — where the T-branch starts are recorded
 
 Each "T-branch start" (the position where a perpendicular wire branches
