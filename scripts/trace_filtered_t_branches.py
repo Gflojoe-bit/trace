@@ -48,7 +48,7 @@ TRACE_PKG = REPO / 'trace'
 sys.path.insert(0, str(TRACE_PKG))
 
 from crosshair_tracer import Crosshair, find_center, ORIENT  # noqa: E402
-from trace_all_templates import trace_one, result_to_segment  # noqa: E402
+from trace_all_templates import trace_one, result_to_segment, draw_result  # noqa: E402
 
 
 MAIN_REPO = Path('/Users/josephgorenflo/Documents/traceagentmain')
@@ -126,6 +126,24 @@ def main(argv: list[str]) -> int:
                 'segments': new_segments}
     (sheet_dir / 'segments_t_branches.json').write_text(
         json.dumps(only_new, indent=2))
+
+    # Overlay pass-3 traces on the existing all_templates_trace.png
+    # so they're visible in the trace packet.  Distinct color (yellow
+    # BGR=(0,255,255), thickness 3) plus a star marker at each seed
+    # start.
+    overlay_path = sheet_dir / 'all_templates_trace.png'
+    if overlay_path.exists() and new_results:
+        vis = cv2.imread(str(overlay_path))
+        if vis is not None:
+            P3_COLOR = (0, 255, 255)  # yellow BGR
+            for r in new_results:
+                draw_result(vis, r, P3_COLOR, 3)
+                if r.get('paths') and r['paths'][0]:
+                    sx, sy = r['paths'][0][0]
+                    cv2.drawMarker(vis, (int(sx), int(sy)),
+                                   P3_COLOR, cv2.MARKER_DIAMOND, 16, 2)
+            cv2.imwrite(str(overlay_path), vis)
+            print(f'  → {overlay_path}  (pass-3 overlaid in yellow)')
 
     print(f'{args.sheet_id}: {len(filtered)} filtered seeds → '
           f'{len(new_results)} pass-3 traces appended')
