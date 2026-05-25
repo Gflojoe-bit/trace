@@ -45,6 +45,8 @@ ALL_SHEETS = [
     '11_sheet_7',  '11_sheet_8',  '11_sheet_9',
     '11_sheet_10', '11_sheet_11', '11_sheet_12',
     '11_sheet_13', '11_sheet_14', '11_sheet_15',
+    '11_sheet_16', '11_sheet_17', '11_sheet_18',
+    '11_sheet_19', '11_sheet_20',
 ]
 
 

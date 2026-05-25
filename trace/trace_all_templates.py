@@ -25,7 +25,7 @@ from templates import (
     find_shared_row_ys, _collect_terminal_like_anchors,
     find_dense_label_zones,
     CB_TEMPLATE, CB_FAMILY, MSP_FAMILY, DBK_FAMILY, MOV_FAMILY, CONT_FAMILY,
-    CR_FAMILY,
+    CR_FAMILY, ESR_FAMILY,
     PB_TEMPLATE, XREF_TEMPLATE, TERMINAL_TEMPLATE,
     PE_TEMPLATE, PE_BUSBAR_TEMPLATE, CT_TEMPLATE, PE_WIRE_LABEL_TEMPLATE,
     _xref_seed_id, _terminal_seed_id, _pe_seed_id, _ct_seed_id,
@@ -497,6 +497,25 @@ def main():
                 binary, ch, sx, sy, sdir, f'{cr_id}_{name}',
                 mute_zones=mute_zones))
 
+    # === ESR trace (family resolver) ===
+    # Only aux-contact ESR labels (clean "-ESRn") match the regex —
+    # housing labels with OCR-glued model numbers ("-ESR23TK2923")
+    # don't.  For clean-labelled housings, the family resolver's
+    # narrow-vertical-wire check rejects the variant (housing seeds
+    # don't land on narrow wires) so no spurious seeds emit.
+    esr_results = []
+    for esr_anchor in find_anchors_by_regex(anchors, ESR_FAMILY['label_regex']):
+        esr_id = esr_anchor['text'].lstrip('-')
+        tpl = resolve_family_template(ESR_FAMILY, esr_anchor, binary)
+        if tpl['variant'] is None:
+            print(f"  [ESR] {esr_anchor['text']} @ ({esr_anchor['cx']},{esr_anchor['cy']}): "
+                  f"no variant matched ({tpl['hit_count']}/{tpl['pin_count']} pins on wire) — skipping seeds (likely housing)")
+            continue
+        for name, (sx, sy, sdir) in tpl['seeds'].items():
+            esr_results.append(trace_one(
+                binary, ch, sx, sy, sdir, f'{esr_id}_{name}',
+                mute_zones=mute_zones))
+
     # === PB trace ===
     pb_results = []
     for pb_anchor in find_anchors_by_prefix(anchors, PB_TEMPLATE['label_prefix']):
@@ -614,6 +633,7 @@ def main():
     print_summary('MOV template', mov_results)
     print_summary('CONT template', cont_results)
     print_summary('CR template', cr_results)
+    print_summary('ESR template', esr_results)
     print_summary('PB template', pb_results)
     print_summary('XREF template', xref_results)
     print_summary('TERM template', term_results)
@@ -631,7 +651,7 @@ def main():
     # them.  Cheap (~10 ms diagnostic + 50-200 ms per follow-up trace),
     # most sheets generate 0-3 follow-ups.
     primary_results = (cb_results + msp_results + dbk_results + mov_results
-                       + cont_results + cr_results + pb_results + xref_results
+                       + cont_results + cr_results + esr_results + pb_results + xref_results
                        + term_results + pe_results + busbar_results
                        + pew_results + ct_results)
     pass2_results = _trace_untraced_branches(
@@ -684,6 +704,14 @@ def main():
         draw_result(vis, r, color, thickness)
     for r in cr_results:
         # label is "CR25_L1_top" or similar
+        parts = r['label'].split('_')
+        wire = parts[1] if len(parts) > 1 else 'L1'
+        side = parts[2] if len(parts) > 2 else 'top'
+        color = CB_COLORS.get(wire, (180, 180, 220))
+        thickness = 4 if side == 'top' else 2
+        draw_result(vis, r, color, thickness)
+    for r in esr_results:
+        # label is "ESR1_L1_top" / "ESR3_L1_bot"
         parts = r['label'].split('_')
         wire = parts[1] if len(parts) > 1 else 'L1'
         side = parts[2] if len(parts) > 2 else 'top'
@@ -744,6 +772,7 @@ def main():
         for r in dbk_results:     segments.append(result_to_segment(r, 'DBK'))
         for r in mov_results:     segments.append(result_to_segment(r, 'MOV'))
         for r in cont_results:    segments.append(result_to_segment(r, 'CONT'))
+        for r in esr_results:     segments.append(result_to_segment(r, 'ESR'))
         for r in cr_results:      segments.append(result_to_segment(r, 'CR'))
         for r in pb_results:      segments.append(result_to_segment(r, 'PB'))
         for r in xref_results:    segments.append(result_to_segment(r, 'XREF'))
