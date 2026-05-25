@@ -315,8 +315,63 @@ CR_FAMILY = {
         {
             'name': 'cr_contact',
             'seeds': {
+                # Bot at dy=+135 lands on clean wire between the
+                # contact body (ends ~cy+55) and the pin-number
+                # label below the contact (~cy+150..+170).  Earlier
+                # dy=+150 landed ON the label row, causing
+                # find_center to drift into a light gap between the
+                # wire and label glyphs → trace died as stub_end.
+                # Verified on sheet 11/19 CR102 and CR103.
                 'L1_top': (120,  -50, 'up'),
-                'L1_bot': (120, +150, 'down'),
+                'L1_bot': (120, +135, 'down'),
+            },
+        },
+    ],
+}
+
+# ESR family: emergency-stop / safety-relay AUX CONTACTS.
+#
+# Each safety relay (Siemens 3TK28/3TK29 series, drawn as a rectangle
+# with internal LT lamps + L+/X1/X3/X4/X5/L-/PE/Y1/Y2 pins) has its
+# label "-ESRn" at the LEFT of the device body, with the model number
+# (e.g. "3TK28 07") immediately to the right.  OCR usually GLUES the
+# model number into the label text, producing strings like
+# "-ESR23TK2923" — which do NOT match the regex below and are
+# correctly skipped.
+#
+# However, the AUX CONTACTS of an ESR are re-drawn elsewhere on the
+# sheet as simple single-pole contact pairs (just a label "-ESRn" +
+# pin numbers like X7/X8 on a vertical wire with a contact symbol).
+# Those labels are clean ("-ESR1", "-ESR3") and match the regex.
+# Their geometry is identical to the CR family's `cr_contact`
+# variant (wire dx=+120 from label cx, contact body around cy).
+#
+# Safety net: when the regex DOES match an ESR housing label (e.g.
+# the clean "-ESR1" on the big safety relay), `resolve_family_template`
+# scores the variant by how many pins snap to NARROW vertical wires.
+# Housing-interior positions land on wide outline bars or label
+# glyphs (failing `_on_narrow_vertical_wire`), so the variant scores
+# below `min_hit_ratio=0.7` and gets rejected with no seeds.  Only
+# the aux-contact instances (both pins on a narrow vertical wire)
+# survive.  This is the "if both seeds don't trace, do not trace —
+# it's the housing boundary" rule the user defined.
+#
+# Verified on:
+#   sheet 11/19  -ESR3 (top-left contact)   wire dx = +122 → esr_contact
+#   sheet 11/19  -ESR1 (middle contact)     wire dx = +118 → esr_contact
+ESR_FAMILY = {
+    'label_regex': r'^-ESR[0-9]+[A-Z]?$',
+    'variants': [
+        {
+            'name': 'esr_contact',
+            'seeds': {
+                # Bot at +135 (not +150): the pin-number label below
+                # the contact sits at ~cy+150..+170, so +135 lands
+                # on clean wire just past the contact body and just
+                # above the label.  Verified on sheet 11/19 ESR1,
+                # ESR2, ESR3 aux contacts.
+                'L1_top': (120,  -50, 'up'),
+                'L1_bot': (120, +135, 'down'),
             },
         },
     ],
@@ -527,7 +582,18 @@ def find_anchors_by_any_regex(anchors, patterns):
 # a shared boundary/bus. Horizontal seeds from any of them would ride
 # along the boundary and hit all the other terminals, so we only emit
 # vertical (up/down) seeds when an anchor lives on one of these rows.
-SHARED_ROW_TOL = 5        # anchors within ±5px are considered same-y
+SHARED_ROW_TOL = 15       # anchors within ±15px are considered same-y.
+                          # Earlier 5 was too tight: single-digit pin
+                          # labels and multi-char letter+digit labels
+                          # on the SAME housing row often OCR with cy
+                          # values 10-15 px apart (the digit's tighter
+                          # bbox centers higher than "X1"/"A1" etc.).
+                          # Sheet 11/19 ESR3 housing top row had "9","2"
+                          # at cy=1096-1097 and "X5","X1","X3","A1","X4"
+                          # at cy=1110-1112 — visually the same row but
+                          # split into two sub-3 groups by tol=5, so
+                          # shared-row never fired and T_2__2_left
+                          # walked the housing perimeter as a lasso.
 SHARED_ROW_MIN_COUNT = 3  # 3+ anchors at same y → treat as boundary row
 
 
@@ -1078,8 +1144,17 @@ def resolve_terminal_template(template, anchor, binary=None, ch=None,
             'right': (br + margin, cy, 'right'),
         }
         if binary is not None:
+            # Wider perp_scan (45 vs default 22) — terminal labels are
+            # often 20-40 px offset from their associated wire (the
+            # OCR label sits next to the wire, not centered on it).
+            # Sheet 11/19 X7 label cx=689 with wire at x=650 (37 px
+            # offset) was missing entirely with the default snap.
+            # Wider scan can reach a neighbouring terminal's wire,
+            # but the connected-cluster + narrow-width check still
+            # rejects non-narrow features (busbars, label glyphs).
             seeds = {
-                name: (*snap_seed_to_wire(binary, sx, sy, sdir), sdir)
+                name: (*snap_seed_to_wire(binary, sx, sy, sdir,
+                                           perp_scan=45), sdir)
                 for name, (sx, sy, sdir) in raw_seeds.items()
             }
         else:
